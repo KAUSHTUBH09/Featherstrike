@@ -1,0 +1,6 @@
+{
+  "name": "Featherstrike Badminton Academy",
+  "description": "Court booking, personal coaching, academy memberships, live photo digital ID cards, and payment approval receipts for Featherstrike Badminton Academy.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,89 @@
+import { Check } from 'lucide-react';
+import { ACADEMY_CONFIG } from '../lib/constants';
+import { PendingJob } from '../lib/types';
+
+interface AcademyPlansProps {
+  onStartPayment: (job: PendingJob) => void;
+}
+
+export function AcademyPlans({ onStartPayment }: AcademyPlansProps) {
+  return (
+    <section id="join" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
+      <div className="mb-6 space-y-2">
+        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy">
+          Join the academy
+        </h2>
+        <div className="rounded-2xl bg-academy-navy px-5 py-3.5 text-sm text-white">
+          <strong className="text-academy-lime">Eligibility:</strong> Advanced and Professional need a badminton association ID and at least state-level play. Beginner and Intermediate are open to all.
+        </div>
+      </div>
+
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        {ACADEMY_CONFIG.plans.map((plan) => (
+          <div
+            key={plan.name}
+            className={`flex flex-col rounded-2xl border p-6 shadow-sm ${
+              plan.name === 'Professional'
+                ? 'border-academy-navy bg-academy-navy text-white'
+                : 'border-academy-navy/10 bg-white text-academy-navy'
+            }`}
+          >
+            <h3 className="font-display text-3xl font-extrabold uppercase tracking-wide">
+              {plan.name}
+            </h3>
+            <p
+              className={`font-display text-4xl font-extrabold italic tabular-nums mt-2 ${
+                plan.name === 'Professional' ? 'text-academy-lime' : 'text-academy-blue'
+              }`}
+            >
+              ₹{plan.price}
+              <span
+                className={`font-sans text-xs font-medium not-italic ml-1 ${
+                  plan.name === 'Professional' ? 'text-sky-200' : 'text-academy-muted'
+                }`}
+              >
+                / month
+              </span>
+            </p>
+            <ul className="mt-5 mb-6 flex-1 space-y-2.5 text-sm">
+              {plan.features.map((feat) => (
+                <li key={feat} className="flex items-start gap-2">
+                  <Check
+                    className={`h-4 w-4 shrink-0 mt-0.5 ${
+                      plan.name === 'Professional' ? 'text-academy-lime' : 'text-academy-blue'
+                    }`}
+                  />
+                  <span className={plan.name === 'Professional' ? 'text-sky-100' : 'text-academy-navy/90'}>
+                    {feat}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={() =>
+                onStartPayment({
+                  type: 'membership',
+                  title: `${plan.name} membership`,
+                  summary: plan.features.join('; '),
+                  slotKeys: [],
+                  baseAmount: plan.price,
+                  discountPercent: 0,
+                  amount: plan.price,
+                  needId: plan.needId,
+                })
+              }
+              className={`w-full rounded-xl px-4 py-3 text-sm font-bold transition cursor-pointer ${
+                plan.name === 'Professional'
+                  ? 'bg-academy-lime text-academy-navy hover:bg-lime-300'
+                  : 'bg-academy-blue text-white hover:bg-blue-700'
+              }`}
+            >
+              Join {plan.name}
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}

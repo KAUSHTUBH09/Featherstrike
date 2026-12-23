@@ -1,0 +1,248 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'kaushtubhanime09@gmail.com' ||
+        request.auth.token.email == 'sarita.viren1983@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'name', 'email', 'phone', 'memberId', 'photoDataUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'name', 'email', 'phone', 'memberId', 'photoDataUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        data.phone is string && data.phone.size() == 10 && data.phone.matches('^[0-9]{10}$') &&
+        data.memberId is string && data.memberId.size() == 9 && data.memberId.matches('^FS-[A-Z0-9]{6}$') &&
+        data.photoDataUrl is string && data.photoDataUrl.size() >= 32 && data.photoDataUrl.size() <= 65000 &&
+        data.photoDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidBooking(data, bookingId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userName', 'userEmail', 'userPhone', 'memberId',
+          'type', 'title', 'summary', 'amount', 'baseAmount', 'discountPercent',
+          'paymentMethod', 'slotKeys', 'status', 'approvalToken', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'userName', 'userEmail', 'userPhone', 'memberId', 'userPhotoDataUrl',
+          'type', 'title', 'summary', 'date', 'court', 'slotKeys', 'category', 'preferredTime',
+          'amount', 'baseAmount', 'discountPercent', 'discountLabel', 'paymentMethod', 'utr',
+          'associationId', 'level', 'status', 'approvalToken', 'receiptNumber', 'adminNote',
+          'approvedBy', 'approvedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == bookingId && data.id.size() <= 128 &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 80 &&
+        data.userEmail is string && data.userEmail.size() >= 5 && data.userEmail.size() <= 160 &&
+        data.userPhone is string && data.userPhone.size() == 10 && data.userPhone.matches('^[0-9]{10}$') &&
+        data.memberId is string && data.memberId.size() == 9 && data.memberId.matches('^FS-[A-Z0-9]{6}$') &&
+        isValidOptionalString(data, 'userPhotoDataUrl', 65000) &&
+        data.type in ['court', 'personal', 'membership'] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 600 &&
+        isValidOptionalString(data, 'date', 20) &&
+        isValidOptionalNumber(data, 'court', 1, 6) &&
+        data.slotKeys is list && data.slotKeys.size() <= 8 &&
+        (data.slotKeys.size() == 0 || data.slotKeys[0] is string) &&
+        isValidOptionalString(data, 'category', 60) &&
+        isValidOptionalString(data, 'preferredTime', 60) &&
+        data.amount is number && data.amount >= 0 && data.amount <= 100000 &&
+        data.baseAmount is number && data.baseAmount >= 0 && data.baseAmount <= 100000 &&
+        data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 50 &&
+        isValidOptionalString(data, 'discountLabel', 80) &&
+        data.paymentMethod in ['UPI', 'Cash'] &&
+        isValidOptionalString(data, 'utr', 12) &&
+        isValidOptionalString(data, 'associationId', 60) &&
+        isValidOptionalString(data, 'level', 40) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.approvalToken is string && data.approvalToken.size() >= 12 && data.approvalToken.size() <= 64 &&
+        isValidOptionalString(data, 'receiptNumber', 32) &&
+        isValidOptionalString(data, 'adminNote', 300) &&
+        isValidOptionalString(data, 'approvedBy', 160) &&
+        (!('approvedAt' in data) || data.approvedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTakenSlot(data, slotKey) {
+      return data.keys().hasAll([
+          'slotKey', 'date', 'court', 'hour', 'bookingId', 'userId', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'slotKey', 'date', 'court', 'hour', 'bookingId', 'userId', 'status', 'createdAt'
+        ]) &&
+        data.slotKey is string && data.slotKey == slotKey && data.slotKey.size() <= 64 &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.court is number && data.court >= 1 && data.court <= 6 &&
+        data.hour is number && data.hour >= 5 && data.hour <= 23 &&
+        data.bookingId is string && data.bookingId.size() >= 1 && data.bookingId.size() <= 128 &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.status in ['pending', 'approved'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReview(data, reviewId) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'rating', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'name', 'rating', 'text', 'createdAt']) &&
+        data.id is string && data.id == reviewId && data.id.size() <= 128 &&
+        data.userId is string && data.userId == request.auth.uid &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.text is string && data.text.size() >= 3 && data.text.size() <= 600 &&
+        data.createdAt is timestamp;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().memberId == existing().memberId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoDataUrl', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming(), bookingId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        !('receiptNumber' in incoming()) &&
+        !('approvedBy' in incoming()) &&
+        !('approvedAt' in incoming()) &&
+        !('adminNote' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().paymentMethod == 'Cash' || ('utr' in incoming() && incoming().utr.matches('^[0-9]{12}$')));
+      allow update: if isValidId(bookingId) &&
+        isValidBooking(incoming(), bookingId) &&
+        isAdmin() &&
+        existing().status == 'pending' &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().amount == existing().amount &&
+        incoming().updatedAt == request.time &&
+        incoming().approvedAt == request.time &&
+        incoming().approvedBy == request.auth.token.email &&
+        (
+          (incoming().status == 'approved' &&
+            'receiptNumber' in incoming() &&
+            incoming().receiptNumber.size() >= 6 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'receiptNumber', 'adminNote', 'approvedBy', 'approvedAt', 'updatedAt'
+            ])) ||
+          (incoming().status == 'rejected' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'adminNote', 'approvedBy', 'approvedAt', 'updatedAt'
+            ]))
+        );
+      allow delete: if false;
+    }
+
+    match /takenSlots/{slotKey} {
+      allow get: if isSignedIn() && isValidId(slotKey);
+      allow list: if isSignedIn() && resource.data.status in ['pending', 'approved'];
+      allow create: if isVerified() &&
+        isValidId(slotKey) &&
+        isValidTakenSlot(incoming(), slotKey) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId));
+      allow update: if isValidId(slotKey) &&
+        isValidTakenSlot(incoming(), slotKey) &&
+        isAdmin() &&
+        existing().status == 'pending' &&
+        incoming().status == 'approved' &&
+        incoming().slotKey == existing().slotKey &&
+        incoming().date == existing().date &&
+        incoming().court == existing().court &&
+        incoming().hour == existing().hour &&
+        incoming().bookingId == existing().bookingId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(slotKey) && isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId);
+      allow list: if isSignedIn() && resource.data.rating >= 1 && resource.data.rating <= 5;
+      allow create: if isVerified() &&
+        isValidId(reviewId) &&
+        isValidReview(incoming(), reviewId) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(reviewId) && (isOwner(existing().userId) || isAdmin());
+    }
+  }
+}

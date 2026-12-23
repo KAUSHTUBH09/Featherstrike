@@ -1,0 +1,126 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered academy member profile and digital ID card metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "pattern": "^[0-9]{10}$", "maxLength": 10 },
+        "memberId": { "type": "string", "pattern": "^FS-[A-Z0-9]{6}$", "maxLength": 12 },
+        "photoDataUrl": { "type": "string", "maxLength": 65000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "email", "phone", "memberId", "photoDataUrl", "createdAt", "updatedAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Court reservation, personal coaching request, or academy membership awaiting or granted admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 80 },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "userPhone": { "type": "string", "pattern": "^[0-9]{10}$", "maxLength": 10 },
+        "memberId": { "type": "string", "maxLength": 12 },
+        "userPhotoDataUrl": { "type": "string", "maxLength": 65000 },
+        "type": { "type": "string", "enum": ["court", "personal", "membership"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "date": { "type": "string", "maxLength": 20 },
+        "court": { "type": "number" },
+        "slotKeys": { "type": "array" },
+        "category": { "type": "string", "maxLength": 60 },
+        "preferredTime": { "type": "string", "maxLength": 60 },
+        "amount": { "type": "number" },
+        "baseAmount": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "discountLabel": { "type": "string", "maxLength": 80 },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "Cash"] },
+        "utr": { "type": "string", "maxLength": 12 },
+        "associationId": { "type": "string", "maxLength": 60 },
+        "level": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "approvalToken": { "type": "string", "maxLength": 64 },
+        "receiptNumber": { "type": "string", "maxLength": 32 },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "approvedBy": { "type": "string", "maxLength": 160 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userName",
+        "userEmail",
+        "userPhone",
+        "memberId",
+        "type",
+        "title",
+        "summary",
+        "amount",
+        "baseAmount",
+        "discountPercent",
+        "paymentMethod",
+        "slotKeys",
+        "status",
+        "approvalToken",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TakenSlot": {
+      "title": "TakenSlot",
+      "description": "Non-PII court slot lock used to prevent double booking.",
+      "type": "object",
+      "properties": {
+        "slotKey": { "type": "string", "maxLength": 64 },
+        "date": { "type": "string", "maxLength": 20 },
+        "court": { "type": "number" },
+        "hour": { "type": "number" },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "approved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slotKey", "date", "court", "hour", "bookingId", "userId", "status", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Member review and rating for Featherstrike Badminton Academy.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "rating": { "type": "number" },
+        "text": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "name", "rating", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private member profiles and digital Academy ID card data."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Court, personal training, and membership booking records with approval state."
+    },
+    "/takenSlots/{slotKey}": {
+      "schema": { "$ref": "#/entities/TakenSlot" },
+      "description": "Publicly readable (authenticated) non-PII court slot reservation locks."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Academy member reviews and ratings."
+    }
+  }
+}

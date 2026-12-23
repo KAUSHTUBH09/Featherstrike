@@ -1,0 +1,386 @@
+import { useEffect, useState } from 'react';
+import { Receipt, IdCard, ShieldCheck, LogOut } from 'lucide-react';
+import { api, getSessionToken, setSessionToken } from './lib/api';
+import { ACADEMY_CONFIG, isAdminEmail } from './lib/constants';
+import { PendingJob, UserProfile } from './lib/types';
+import { IntroAnimation } from './components/IntroAnimation';
+import { AuthGate } from './components/AuthGate';
+import { CourtBooking } from './components/CourtBooking';
+import { PersonalTraining } from './components/PersonalTraining';
+import { AcademyPlans } from './components/AcademyPlans';
+import { ReviewsSection } from './components/ReviewsSection';
+import { PaymentModal } from './components/PaymentModal';
+import { MyBookingsModal } from './components/MyBookingsModal';
+import { AdminApprovalsModal } from './components/AdminApprovalsModal';
+import { ApprovalLinkView } from './components/ApprovalLinkModal';
+
+const INTRO_STORAGE_KEY = 'fs_intro_done';
+
+function readInitialApprovalParams(): { id: string; token: string } | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('approve');
+    const token = params.get('token');
+    if (id && token) return { id, token };
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+function wasIntroPlayed(): boolean {
+  try {
+    return window.sessionStorage.getItem(INTRO_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export default function App() {
+  const [approvalLink, setApprovalLink] = useState<{ id: string; token: string } | null>(() =>
+    readInitialApprovalParams()
+  );
+  const [introDone, setIntroDone] = useState<boolean>(() => {
+    if (readInitialApprovalParams()) return true;
+    if (getSessionToken()) return true;
+    return wasIntroPlayed();
+  });
+
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(getSessionToken()));
+  const [paymentJob, setPaymentJob] = useState<PendingJob | null>(null);
+  const [memberPortalOpen, setMemberPortalOpen] = useState(false);
+  const [memberPortalTab, setMemberPortalTab] = useState<'bookings' | 'id'>('bookings');
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [highlightedBookingId, setHighlightedBookingId] = useState<string | null>(null);
+  const [slotsRefreshKey, setSlotsRefreshKey] = useState(0);
+
+  useEffect(() => {
+    if (!getSessionToken()) {
+      setAuthChecking(false);
+      return;
+    }
+    let active = true;
+    api
+      .me()
+      .then((res) => {
+        if (active) {
+          setProfile(res.profile);
+        }
+      })
+      .catch(() => {
+        setSessionToken(null);
+        if (active) setProfile(null);
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleIntroComplete = () => {
+    try {
+      window.sessionStorage.setItem(INTRO_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage restrictions
+    }
+    setIntroDone(true);
+  };
+
+  const handleSignOut = async () => {
+    await api.logout();
+    setProfile(null);
+    setPaymentJob(null);
+    setMemberPortalOpen(false);
+    setAdminOpen(false);
+  };
+
+  const userIsAdmin = Boolean(profile && (profile.isAdmin || isAdminEmail(profile.email)));
+  const occasionList = Object.values(ACADEMY_CONFIG.occasions).join(', ') + '.';
+
+  if (approvalLink) {
+    return (
+      <ApprovalLinkView
+        bookingId={approvalLink.id}
+        token={approvalLink.token}
+        onExit={() => {
+          window.history.replaceState({}, '', window.location.pathname);
+          setApprovalLink(null);
+        }}
+      />
+    );
+  }
+
+  if (!introDone) {
+    return <IntroAnimation onComplete={handleIntroComplete} />;
+  }
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <div className="rounded-2xl bg-white/90 px-8 py-6 text-center shadow-lg border border-academy-navy/10 space-y-2">
+          <p className="font-display text-3xl font-extrabold italic uppercase text-academy-navy">
+            Featherstrike
+          </p>
+          <p className="text-sm text-academy-muted">Loading your academy session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return <AuthGate onAuthenticated={(saved) => setProfile(saved)} />;
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      <header className="no-print sticky top-0 z-30 border-b border-white/10 bg-academy-navy/95 text-white backdrop-blur-sm">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+          <a
+            href="#top"
+            className="font-display text-2xl sm:text-3xl font-extrabold italic uppercase tracking-wide text-academy-lime whitespace-nowrap shrink-0"
+          >
+            Featherstrike
+          </a>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-sky-100">
+            <a href="#book" className="hover:text-academy-lime transition whitespace-nowrap shrink-0">
+              Book court
+            </a>
+            <a href="#coach" className="hover:text-academy-lime transition whitespace-nowrap shrink-0">
+              Personal training
+            </a>
+            <a href="#join" className="hover:text-academy-lime transition whitespace-nowrap shrink-0">
+              Join academy
+            </a>
+            <a href="#history" className="hover:text-academy-lime transition whitespace-nowrap shrink-0">
+              History
+            </a>
+            <a href="#offers" className="hover:text-academy-lime transition whitespace-nowrap shrink-0">
+              Offers
+            </a>
+            <a href="#reviews" className="hover:text-academy-lime transition whitespace-nowrap shrink-0">
+              Reviews
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {userIsAdmin && (
+              <button
+                type="button"
+                onClick={() => setAdminOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-academy-lime px-3 py-1.5 text-xs font-bold text-academy-navy transition hover:bg-lime-300 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Approvals
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMemberPortalTab('bookings');
+                setMemberPortalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Receipt className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">My Bookings</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMemberPortalTab('id');
+                setMemberPortalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2 py-1 text-xs font-semibold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer"
+              title="View Academy ID Card"
+            >
+              <img
+                src={profile.photoDataUrl}
+                alt={profile.name}
+                className="h-6 w-6 rounded-md object-cover border border-academy-lime/60"
+              />
+              <IdCard className="h-3.5 w-3.5 hidden sm:block text-academy-lime" />
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="rounded-lg border border-white/20 p-1.5 text-sky-200 transition hover:bg-white/10 hover:text-white cursor-pointer"
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main id="top" className="flex-1">
+        <section className="mx-auto max-w-6xl px-4 pt-12 pb-10 sm:pt-16 sm:pb-14 grid gap-10 lg:grid-cols-12 items-center">
+          <div className="lg:col-span-6 space-y-6">
+            <h1 className="font-display text-6xl sm:text-7xl lg:text-8xl font-extrabold italic uppercase leading-[0.92] text-academy-navy">
+              Train hard.
+              <br />
+              Smash harder.
+            </h1>
+            <p className="text-base sm:text-lg text-academy-muted max-w-lg leading-relaxed">
+              Featherstrike Badminton Academy. Real-time court booking, personal coaching, and structured training programmes from beginner to professional.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <a
+                href="#book"
+                className="rounded-xl bg-academy-blue px-6 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 whitespace-nowrap"
+              >
+                Book a court
+              </a>
+              <a
+                href="#join"
+                className="rounded-xl border border-academy-navy/15 bg-white px-6 py-3.5 text-sm font-bold text-academy-navy shadow-sm transition hover:bg-sky-50 whitespace-nowrap"
+              >
+                Join the academy
+              </a>
+            </div>
+            <div className="grid grid-cols-3 gap-3 max-w-md pt-2">
+              <div className="rounded-2xl border border-academy-navy/10 bg-white px-4 py-3 shadow-sm">
+                <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">6</p>
+                <p className="text-xs font-medium text-academy-muted mt-1">indoor courts</p>
+              </div>
+              <div className="rounded-2xl border border-academy-navy/10 bg-white px-4 py-3 shadow-sm">
+                <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">4</p>
+                <p className="text-xs font-medium text-academy-muted mt-1">training levels</p>
+              </div>
+              <div className="rounded-2xl border border-academy-navy/10 bg-white px-4 py-3 shadow-sm">
+                <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">5 AM</p>
+                <p className="text-xs font-medium text-academy-muted mt-1">first session</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-6">
+            <div className="aspect-[4/3] w-full overflow-hidden rounded-3xl border border-white shadow-2xl">
+              <img
+                src={ACADEMY_CONFIG.assets.hero}
+                alt="Featherstrike indoor badminton hall"
+                className="h-full w-full object-cover"
+              />
+            </div>
+          </div>
+        </section>
+
+        <CourtBooking
+          onStartPayment={setPaymentJob}
+          refreshKey={slotsRefreshKey}
+        />
+
+        <PersonalTraining onStartPayment={setPaymentJob} />
+
+        <AcademyPlans onStartPayment={setPaymentJob} />
+
+        <section id="history" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
+          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy mb-6">
+            Our academy
+          </h2>
+          <div className="grid gap-6 lg:grid-cols-12 items-center rounded-3xl border border-academy-navy/10 bg-white p-5 sm:p-7 shadow-sm">
+            <div className="lg:col-span-7 overflow-hidden rounded-2xl">
+              <img
+                src={ACADEMY_CONFIG.assets.history}
+                alt="The full Featherstrike academy hall"
+                className="w-full max-h-[460px] object-cover"
+              />
+            </div>
+            <div className="lg:col-span-5 space-y-4">
+              <h3 className="font-display text-3xl font-bold uppercase text-academy-navy">
+                Our story
+              </h3>
+              <p className="text-sm sm:text-base text-academy-muted leading-relaxed">
+                {ACADEMY_CONFIG.story}
+              </p>
+              <div className="border-t border-sky-100 pt-4 text-xs text-academy-muted space-y-1">
+                <p className="font-semibold text-academy-navy">Payment &amp; Booking Verification</p>
+                <p>
+                  Every court, coaching, and membership payment is verified and approved directly by{' '}
+                  <span className="font-mono text-academy-navy">{ACADEMY_CONFIG.adminEmail}</span> with an instant official receipt.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="offers" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
+          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy mb-6">
+            Offers
+          </h2>
+          <div className="grid gap-5 md:grid-cols-2">
+            <div className="rounded-2xl border border-academy-navy/10 bg-white p-6 shadow-sm space-y-2">
+              <h3 className="font-display text-2xl font-bold uppercase text-academy-navy">
+                Weekend special
+              </h3>
+              <p className="font-display text-5xl font-extrabold italic text-academy-blue leading-none">
+                15% off
+              </p>
+              <p className="text-sm text-academy-muted">
+                Saturday and Sunday, on court bookings and single personal training sessions.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-academy-navy/10 bg-white p-6 shadow-sm space-y-2">
+              <h3 className="font-display text-2xl font-bold uppercase text-academy-navy">
+                Occasion offer
+              </h3>
+              <p className="font-display text-5xl font-extrabold italic text-academy-blue leading-none">
+                Flat 29% off
+              </p>
+              <p className="text-sm text-academy-muted">{occasionList}</p>
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-academy-muted">
+            Offers apply to the actual slot price and are not combined.
+          </p>
+        </section>
+
+        <ReviewsSection profile={profile} />
+      </main>
+
+      <footer className="no-print border-t border-academy-navy/10 bg-white/70">
+        <div className="mx-auto max-w-6xl px-4 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-academy-muted">
+          <p className="font-semibold text-academy-navy">
+            {ACADEMY_CONFIG.name} · {ACADEMY_CONFIG.address}
+          </p>
+          <p>
+            Approvals: {ACADEMY_CONFIG.adminEmail} · Contact: {ACADEMY_CONFIG.phoneDisplay}
+          </p>
+        </div>
+      </footer>
+
+      <PaymentModal
+        job={paymentJob}
+        profile={profile}
+        isAdmin={userIsAdmin}
+        onClose={() => setPaymentJob(null)}
+        onBookingChanged={() => setSlotsRefreshKey((n) => n + 1)}
+        onOpenAdminApproval={(bookingId) => {
+          setHighlightedBookingId(bookingId);
+          setAdminOpen(true);
+        }}
+      />
+
+      <MyBookingsModal
+        open={memberPortalOpen}
+        initialTab={memberPortalTab}
+        profile={profile}
+        onClose={() => setMemberPortalOpen(false)}
+      />
+
+      {userIsAdmin && (
+        <AdminApprovalsModal
+          open={adminOpen}
+          adminEmail={profile.email}
+          highlightedBookingId={highlightedBookingId}
+          onBookingChanged={() => setSlotsRefreshKey((n) => n + 1)}
+          onClose={() => setAdminOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
