@@ -5,6 +5,14 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import nodemailer from 'nodemailer';
 import { fileURLToPath } from 'url';
+import {
+  createAcademyStore,
+  isSlotConflictError,
+  StoredBooking,
+  StoredReview,
+  StoredSlot,
+  StoredUser,
+} from './server/store';
 
 dotenv.config();
 
@@ -12,140 +20,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const ADMIN_APPROVAL_EMAIL = (process.env.ADMIN_APPROVAL_EMAIL || 'kaushtubhanime09@gmail.com').trim().toLowerCase();
+const ADMIN_APPROVAL_EMAIL = (process.env.ADMIN_APPROVAL_EMAIL || 'kaushtubhanime09@gmail.com')
+  .trim()
+  .toLowerCase();
 const ADMIN_EMAILS = new Set([ADMIN_APPROVAL_EMAIL, 'sarita.viren1983@gmail.com']);
 
-const DATA_DIR = path.resolve(__dirname, 'data');
-const DB_FILE = path.join(DATA_DIR, 'featherstrike-db.json');
-
-interface StoredUser {
-  userId: string;
-  name: string;
-  email: string;
-  phone: string;
-  memberId: string;
-  photoDataUrl: string;
-  passwordSalt: string;
-  passwordHash: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface StoredSession {
-  tokenHash: string;
-  userId: string;
-  createdAt: string;
-  expiresAt: string;
-}
-
-interface StoredBooking {
-  id: string;
-  userId: string;
-  userName: string;
-  userEmail: string;
-  userPhone: string;
-  memberId: string;
-  userPhotoDataUrl: string;
-  type: 'court' | 'personal' | 'membership';
-  title: string;
-  summary: string;
-  date?: string;
-  court?: number;
-  slotKeys: string[];
-  slotHours?: number[];
-  category?: string;
-  preferredTime?: string;
-  amount: number;
-  baseAmount: number;
-  discountPercent: number;
-  discountLabel?: string;
-  paymentMethod: 'UPI' | 'Cash';
-  utr?: string;
-  associationId?: string;
-  level?: string;
-  status: 'pending' | 'approved' | 'rejected';
-  approvalToken: string;
-  receiptNumber?: string;
-  adminNote?: string;
-  approvedBy?: string;
-  approvedAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface StoredSlot {
-  slotKey: string;
-  date: string;
-  court: number;
-  hour: number;
-  bookingId: string;
-  userId: string;
-  status: 'pending' | 'approved';
-  createdAt: string;
-}
-
-interface StoredReview {
-  id: string;
-  userId: string;
-  name: string;
-  rating: number;
-  text: string;
-  createdAt: string;
-}
-
-interface DatabaseShape {
-  users: StoredUser[];
-  sessions: StoredSession[];
-  bookings: StoredBooking[];
-  takenSlots: StoredSlot[];
-  reviews: StoredReview[];
-}
-
-function emptyDb(): DatabaseShape {
-  return {
-    users: [],
-    sessions: [],
-    bookings: [],
-    takenSlots: [],
-    reviews: [],
-  };
-}
-
-function loadDb(): DatabaseShape {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    if (!fs.existsSync(DB_FILE)) {
-      const initial = emptyDb();
-      fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), 'utf8');
-      return initial;
-    }
-    const raw = fs.readFileSync(DB_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<DatabaseShape>;
-    return {
-      users: Array.isArray(parsed.users) ? parsed.users : [],
-      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-      bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
-      takenSlots: Array.isArray(parsed.takenSlots) ? parsed.takenSlots : [],
-      reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
-    };
-  } catch (err) {
-    console.error('Failed to load DB, initializing fresh:', err);
-    return emptyDb();
-  }
-}
-
-let dbState = loadDb();
-
-function saveDb() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(dbState, null, 2), 'utf8');
-  fs.renameSync(tmpFile, DB_FILE);
-}
+const store = createAcademyStore(__dirname);
 
 function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
   const actualSalt = salt || crypto.randomBytes(16).toString('hex');
@@ -236,7 +116,10 @@ function getAppBaseUrl(req: express.Request): string {
     return envUrl.replace(/\/+$/, '');
   }
   const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0] || req.protocol || 'http';
-  const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0] || req.get('host') || `localhost:${PORT}`;
+  const host =
+    (req.headers['x-forwarded-host'] as string)?.split(',')[0] ||
+    req.get('host') ||
+    `localhost:${PORT}`;
   return `${proto}://${host}`;
 }
 
@@ -296,481 +179,543 @@ function buildApprovalEmail(booking: StoredBooking, baseUrl: string) {
   return { subject, text: plainLines.join('\n'), html, approvalUrl, mailtoUrl };
 }
 
-function getAuthenticatedUser(req: express.Request): StoredUser | null {
+async function getAuthenticatedUser(req: express.Request): Promise<StoredUser | null> {
   const header = req.headers.authorization || '';
   const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!bearer) return null;
 
   const tokenHash = sha256(bearer);
-  const nowMs = Date.now();
-  const session = dbState.sessions.find(
-    (s) => s.tokenHash === tokenHash && new Date(s.expiresAt).getTime() > nowMs
-  );
+  const session = await store.findValidSession(tokenHash, new Date().toISOString());
   if (!session) return null;
-  return dbState.users.find((u) => u.userId === session.userId) || null;
+  return store.findUserById(session.userId);
 }
 
-function createSession(userId: string): string {
+async function createSession(userId: string): Promise<string> {
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = sha256(rawToken);
   const now = new Date();
   const expires = new Date(now.getTime() + 1000 * 60 * 60 * 24 * 30);
 
-  dbState.sessions = dbState.sessions.filter(
-    (s) => new Date(s.expiresAt).getTime() > now.getTime()
-  );
-  dbState.sessions.push({
+  await store.createSession({
     tokenHash,
     userId,
     createdAt: now.toISOString(),
     expiresAt: expires.toISOString(),
   });
-  saveDb();
   return rawToken;
 }
 
 function isValidEmail(val: unknown): val is string {
-  return typeof val === 'string' && val.length >= 5 && val.length <= 160 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(val.trim());
+  return (
+    typeof val === 'string' &&
+    val.length >= 5 &&
+    val.length <= 160 &&
+    /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(val.trim())
+  );
+}
+
+function asyncRoute(
+  handler: (req: express.Request, res: express.Response) => Promise<void>
+): express.RequestHandler {
+  return (req, res, next) => {
+    handler(req, res).catch((err) => {
+      console.error('API Error:', err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Server error. Please try again.' });
+      } else {
+        next(err);
+      }
+    });
+  };
 }
 
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
 
+  // Render health check endpoint
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, storage: store.mode });
+  });
+
   app.get('/api/config-status', (_req, res) => {
     res.json({
       emailConfigured: Boolean(getTransporter()),
       adminEmail: ADMIN_APPROVAL_EMAIL,
+      storage: store.mode,
     });
   });
 
   // --- Auth & Member ID Endpoints ---
-  app.post('/api/auth/register', (req, res) => {
-    const body = req.body ?? {};
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const phone = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '') : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    const photoDataUrl = typeof body.photoDataUrl === 'string' ? body.photoDataUrl : '';
+  app.post(
+    '/api/auth/register',
+    asyncRoute(async (req, res) => {
+      const body = req.body ?? {};
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const phone = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '') : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      const photoDataUrl = typeof body.photoDataUrl === 'string' ? body.photoDataUrl : '';
 
-    if (name.length < 2 || name.length > 80) {
-      res.status(400).json({ error: 'Enter your full name (2–80 characters).' });
-      return;
-    }
-    if (!isValidEmail(email)) {
-      res.status(400).json({ error: 'Enter a valid email address.' });
-      return;
-    }
-    if (!/^\d{10}$/.test(phone)) {
-      res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
-      return;
-    }
-    if (password.length < 6 || password.length > 100) {
-      res.status(400).json({ error: 'Create a password with at least 6 characters.' });
-      return;
-    }
-    if (
-      photoDataUrl.length < 32 ||
-      photoDataUrl.length > 90000 ||
-      !/^data:image\/(jpeg|jpg|png|webp);base64,/.test(photoDataUrl)
-    ) {
-      res.status(400).json({ error: 'Capture your live photo (or upload a portrait) to create your Academy ID.' });
-      return;
-    }
+      if (name.length < 2 || name.length > 80) {
+        res.status(400).json({ error: 'Enter your full name (2–80 characters).' });
+        return;
+      }
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Enter a valid email address.' });
+        return;
+      }
+      if (!/^\d{10}$/.test(phone)) {
+        res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+        return;
+      }
+      if (password.length < 6 || password.length > 100) {
+        res.status(400).json({ error: 'Create a password with at least 6 characters.' });
+        return;
+      }
+      if (
+        photoDataUrl.length < 32 ||
+        photoDataUrl.length > 90000 ||
+        !/^data:image\/(jpeg|jpg|png|webp);base64,/.test(photoDataUrl)
+      ) {
+        res.status(400).json({
+          error: 'Capture your live photo (or upload a portrait) to create your Academy ID.',
+        });
+        return;
+      }
 
-    const existing = dbState.users.find((u) => u.email.toLowerCase() === email);
-    if (existing) {
-      res.status(409).json({ error: 'An account with this email already exists. Switch to Sign In.' });
-      return;
-    }
+      const existing = await store.findUserByEmail(email);
+      if (existing) {
+        res.status(409).json({
+          error: 'An account with this email already exists. Switch to Sign In.',
+        });
+        return;
+      }
 
-    const nowIso = new Date().toISOString();
-    const { salt, hash } = hashPassword(password);
-    const user: StoredUser = {
-      userId: `U${Date.now()}${crypto.randomBytes(4).toString('hex')}`,
-      name,
-      email,
-      phone,
-      memberId: generateMemberId(),
-      photoDataUrl,
-      passwordSalt: salt,
-      passwordHash: hash,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
+      const nowIso = new Date().toISOString();
+      const { salt, hash } = hashPassword(password);
+      const user: StoredUser = {
+        userId: `U${Date.now()}${crypto.randomBytes(4).toString('hex')}`,
+        name,
+        email,
+        phone,
+        memberId: generateMemberId(),
+        photoDataUrl,
+        passwordSalt: salt,
+        passwordHash: hash,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
 
-    dbState.users.push(user);
-    const token = createSession(user.userId);
-    res.status(201).json({
-      token,
-      profile: publicProfile(user),
-    });
-  });
+      await store.createUser(user);
+      const token = await createSession(user.userId);
+      res.status(201).json({
+        token,
+        profile: publicProfile(user),
+      });
+    })
+  );
 
-  app.post('/api/auth/login', (req, res) => {
-    const body = req.body ?? {};
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
+  app.post(
+    '/api/auth/login',
+    asyncRoute(async (req, res) => {
+      const body = req.body ?? {};
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
 
-    if (!isValidEmail(email) || !password) {
-      res.status(400).json({ error: 'Enter your registered email and password.' });
-      return;
-    }
+      if (!isValidEmail(email) || !password) {
+        res.status(400).json({ error: 'Enter your registered email and password.' });
+        return;
+      }
 
-    const user = dbState.users.find((u) => u.email.toLowerCase() === email);
-    if (!user) {
-      res.status(401).json({ error: 'No account found for this email. Switch to Sign Up to create your Academy ID.' });
-      return;
-    }
+      const user = await store.findUserByEmail(email);
+      if (!user) {
+        res.status(401).json({
+          error: 'No account found for this email. Switch to Sign Up to create your Academy ID.',
+        });
+        return;
+      }
 
-    const { hash } = hashPassword(password, user.passwordSalt);
-    if (!safeEqualHex(hash, user.passwordHash)) {
-      res.status(401).json({ error: 'Incorrect password. Please try again.' });
-      return;
-    }
+      const { hash } = hashPassword(password, user.passwordSalt);
+      if (!safeEqualHex(hash, user.passwordHash)) {
+        res.status(401).json({ error: 'Incorrect password. Please try again.' });
+        return;
+      }
 
-    const token = createSession(user.userId);
-    res.json({
-      token,
-      profile: publicProfile(user),
-    });
-  });
+      const token = await createSession(user.userId);
+      res.json({
+        token,
+        profile: publicProfile(user),
+      });
+    })
+  );
 
-  app.get('/api/auth/me', (req, res) => {
-    const user = getAuthenticatedUser(req);
-    if (!user) {
-      res.status(401).json({ error: 'Not signed in.' });
-      return;
-    }
-    res.json({ profile: publicProfile(user) });
-  });
+  app.get(
+    '/api/auth/me',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Not signed in.' });
+        return;
+      }
+      res.json({ profile: publicProfile(user) });
+    })
+  );
 
-  app.post('/api/auth/logout', (req, res) => {
-    const header = req.headers.authorization || '';
-    const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    if (bearer) {
-      const tokenHash = sha256(bearer);
-      dbState.sessions = dbState.sessions.filter((s) => s.tokenHash !== tokenHash);
-      saveDb();
-    }
-    res.json({ ok: true });
-  });
+  app.post(
+    '/api/auth/logout',
+    asyncRoute(async (req, res) => {
+      const header = req.headers.authorization || '';
+      const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+      if (bearer) {
+        await store.deleteSession(sha256(bearer));
+      }
+      res.json({ ok: true });
+    })
+  );
 
   // --- Taken Court Slots (Non-PII) ---
-  app.get('/api/slots', (req, res) => {
-    const date = typeof req.query.date === 'string' ? req.query.date : '';
-    const slots = dbState.takenSlots
-      .filter((s) => (!date || s.date === date) && (s.status === 'pending' || s.status === 'approved'))
-      .map(({ slotKey, date: d, court, hour, status }) => ({
+  app.get(
+    '/api/slots',
+    asyncRoute(async (req, res) => {
+      const date = typeof req.query.date === 'string' ? req.query.date : '';
+      const rows = await store.listSlots(date || undefined);
+      const slots = rows.map(({ slotKey, date: d, court, hour, status }) => ({
         slotKey,
         date: d,
         court,
         hour,
         status,
       }));
-    res.json({ slots });
-  });
+      res.json({ slots });
+    })
+  );
 
   // --- Bookings ---
-  app.get('/api/bookings/mine', (req, res) => {
-    const user = getAuthenticatedUser(req);
-    if (!user) {
-      res.status(401).json({ error: 'Sign in required.' });
-      return;
-    }
-    const mine = dbState.bookings
-      .filter((b) => b.userId === user.userId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((b) => sanitizeBookingForUser(b, false));
-    res.json({ bookings: mine });
-  });
+  app.get(
+    '/api/bookings/mine',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Sign in required.' });
+        return;
+      }
+      const rows = await store.listBookingsByUser(user.userId);
+      res.json({ bookings: rows.map((b) => sanitizeBookingForUser(b, false)) });
+    })
+  );
 
-  app.get('/api/bookings/:id', (req, res) => {
-    const bookingId = req.params.id;
-    const tokenParam = typeof req.query.token === 'string' ? req.query.token.trim() : '';
-    const booking = dbState.bookings.find((b) => b.id === bookingId);
-    if (!booking) {
-      res.status(404).json({ error: 'Booking not found.' });
-      return;
-    }
+  app.get(
+    '/api/bookings/:id',
+    asyncRoute(async (req, res) => {
+      const bookingId = req.params.id;
+      const tokenParam = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+      const booking = await store.findBookingById(bookingId);
+      if (!booking) {
+        res.status(404).json({ error: 'Booking not found.' });
+        return;
+      }
 
-    if (tokenParam && safeEqualHex(tokenParam, booking.approvalToken)) {
+      if (tokenParam && safeEqualHex(tokenParam, booking.approvalToken)) {
+        res.json({ booking: sanitizeBookingForUser(booking, false) });
+        return;
+      }
+
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Unauthorized.' });
+        return;
+      }
+      const isAdmin = ADMIN_EMAILS.has(user.email.toLowerCase());
+      if (booking.userId !== user.userId && !isAdmin) {
+        res.status(403).json({ error: 'Forbidden.' });
+        return;
+      }
       res.json({ booking: sanitizeBookingForUser(booking, false) });
-      return;
-    }
+    })
+  );
 
-    const user = getAuthenticatedUser(req);
-    if (!user) {
-      res.status(401).json({ error: 'Unauthorized.' });
-      return;
-    }
-    const isAdmin = ADMIN_EMAILS.has(user.email.toLowerCase());
-    if (booking.userId !== user.userId && !isAdmin) {
-      res.status(403).json({ error: 'Forbidden.' });
-      return;
-    }
-    res.json({ booking: sanitizeBookingForUser(booking, false) });
-  });
+  app.get(
+    '/api/admin/bookings',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user || !ADMIN_EMAILS.has(user.email.toLowerCase())) {
+        res.status(403).json({ error: 'Admin access required.' });
+        return;
+      }
+      const all = await store.listAllBookings();
+      res.json({ bookings: all.map((b) => sanitizeBookingForUser(b, false)) });
+    })
+  );
 
-  app.get('/api/admin/bookings', (req, res) => {
-    const user = getAuthenticatedUser(req);
-    if (!user || !ADMIN_EMAILS.has(user.email.toLowerCase())) {
-      res.status(403).json({ error: 'Admin access required.' });
-      return;
-    }
-    const all = [...dbState.bookings]
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((b) => sanitizeBookingForUser(b, false));
-    res.json({ bookings: all });
-  });
+  app.post(
+    '/api/bookings',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in first.' });
+        return;
+      }
 
-  app.post('/api/bookings', async (req, res) => {
-    const user = getAuthenticatedUser(req);
-    if (!user) {
-      res.status(401).json({ error: 'Please sign in first.' });
-      return;
-    }
+      const body = req.body ?? {};
+      const type = body.type;
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
+      const date = typeof body.date === 'string' ? body.date.trim() : undefined;
+      const court = typeof body.court === 'number' ? body.court : undefined;
+      const slotKeys: string[] = Array.isArray(body.slotKeys)
+        ? body.slotKeys.filter((k: unknown) => typeof k === 'string')
+        : [];
+      const slotHours: number[] = Array.isArray(body.slotHours)
+        ? body.slotHours.filter((h: unknown) => typeof h === 'number')
+        : [];
+      const category = typeof body.category === 'string' ? body.category.trim() : undefined;
+      const preferredTime =
+        typeof body.preferredTime === 'string' ? body.preferredTime.trim() : undefined;
+      const amount = Number(body.amount);
+      const baseAmount = Number(body.baseAmount);
+      const discountPercent = Number(body.discountPercent || 0);
+      const discountLabel =
+        typeof body.discountLabel === 'string' ? body.discountLabel.trim() : undefined;
+      const paymentMethod = body.paymentMethod === 'Cash' ? 'Cash' : 'UPI';
+      const utr = typeof body.utr === 'string' ? body.utr.replace(/\D/g, '') : '';
+      const associationId =
+        typeof body.associationId === 'string' ? body.associationId.trim() : undefined;
+      const level = typeof body.level === 'string' ? body.level.trim() : undefined;
 
-    const body = req.body ?? {};
-    const type = body.type;
-    const title = typeof body.title === 'string' ? body.title.trim() : '';
-    const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
-    const date = typeof body.date === 'string' ? body.date.trim() : undefined;
-    const court = typeof body.court === 'number' ? body.court : undefined;
-    const slotKeys = Array.isArray(body.slotKeys) ? body.slotKeys.filter((k: unknown) => typeof k === 'string') : [];
-    const slotHours = Array.isArray(body.slotHours) ? body.slotHours.filter((h: unknown) => typeof h === 'number') : [];
-    const category = typeof body.category === 'string' ? body.category.trim() : undefined;
-    const preferredTime = typeof body.preferredTime === 'string' ? body.preferredTime.trim() : undefined;
-    const amount = Number(body.amount);
-    const baseAmount = Number(body.baseAmount);
-    const discountPercent = Number(body.discountPercent || 0);
-    const discountLabel = typeof body.discountLabel === 'string' ? body.discountLabel.trim() : undefined;
-    const paymentMethod = body.paymentMethod === 'Cash' ? 'Cash' : 'UPI';
-    const utr = typeof body.utr === 'string' ? body.utr.replace(/\D/g, '') : '';
-    const associationId = typeof body.associationId === 'string' ? body.associationId.trim() : undefined;
-    const level = typeof body.level === 'string' ? body.level.trim() : undefined;
-
-    if (!['court', 'personal', 'membership'].includes(type)) {
-      res.status(400).json({ error: 'Invalid booking type.' });
-      return;
-    }
-    if (!title || title.length > 120 || !summary || summary.length > 600) {
-      res.status(400).json({ error: 'Invalid booking details.' });
-      return;
-    }
-    if (!Number.isFinite(amount) || amount < 0 || amount > 100000) {
-      res.status(400).json({ error: 'Invalid booking amount.' });
-      return;
-    }
-    if (paymentMethod === 'UPI' && !/^\d{12}$/.test(utr)) {
-      res.status(400).json({ error: 'Enter the exact 12-digit UTR number from your payment app.' });
-      return;
-    }
-    if ((type === 'personal' || (type === 'membership' && (associationId || level))) && associationId) {
-      if (level && !['State', 'National', 'International'].includes(level)) {
+      if (!['court', 'personal', 'membership'].includes(type)) {
+        res.status(400).json({ error: 'Invalid booking type.' });
+        return;
+      }
+      if (!title || title.length > 120 || !summary || summary.length > 600) {
+        res.status(400).json({ error: 'Invalid booking details.' });
+        return;
+      }
+      if (!Number.isFinite(amount) || amount < 0 || amount > 100000) {
+        res.status(400).json({ error: 'Invalid booking amount.' });
+        return;
+      }
+      if (paymentMethod === 'UPI' && !/^\d{12}$/.test(utr)) {
+        res.status(400).json({
+          error: 'Enter the exact 12-digit UTR number from your payment app.',
+        });
+        return;
+      }
+      if (
+        (type === 'personal' || (type === 'membership' && (associationId || level))) &&
+        associationId &&
+        level &&
+        !['State', 'National', 'International'].includes(level)
+      ) {
         res.status(400).json({ error: 'This programme requires State level or higher.' });
         return;
       }
-    }
 
-    if (type === 'court') {
-      if (!date || !court || court < 1 || court > 6 || !slotKeys.length) {
-        res.status(400).json({ error: 'Select a valid court, date, and time slot.' });
-        return;
-      }
-      const conflict = slotKeys.find((sk: string) =>
-        dbState.takenSlots.some((s) => s.slotKey === sk && (s.status === 'pending' || s.status === 'approved'))
-      );
-      if (conflict) {
-        res.status(409).json({ error: 'One of the selected court slots was just reserved by another player. Please pick another slot.' });
-        return;
-      }
-    }
-
-    const nowIso = new Date().toISOString();
-    const bookingId = `BK${Date.now()}${crypto.randomInt(100, 999)}`;
-    const approvalToken = crypto.randomBytes(20).toString('hex');
-
-    const booking: StoredBooking = {
-      id: bookingId,
-      userId: user.userId,
-      userName: user.name,
-      userEmail: user.email,
-      userPhone: user.phone,
-      memberId: user.memberId,
-      userPhotoDataUrl: user.photoDataUrl,
-      type,
-      title,
-      summary,
-      date,
-      court,
-      slotKeys,
-      slotHours,
-      category,
-      preferredTime,
-      amount: Math.round(amount),
-      baseAmount: Math.round(Number.isFinite(baseAmount) ? baseAmount : amount),
-      discountPercent: Number.isFinite(discountPercent) ? discountPercent : 0,
-      discountLabel,
-      paymentMethod,
-      utr: paymentMethod === 'UPI' ? utr : undefined,
-      associationId,
-      level,
-      status: 'pending',
-      approvalToken,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-
-    dbState.bookings.push(booking);
-
-    if (type === 'court' && date && court) {
-      slotKeys.forEach((slotKey: string, idx: number) => {
-        dbState.takenSlots.push({
-          slotKey,
-          date,
-          court,
-          hour: slotHours[idx] ?? 8,
-          bookingId,
-          userId: user.userId,
-          status: 'pending',
-          createdAt: nowIso,
-        });
-      });
-    }
-
-    saveDb();
-
-    const baseUrl = getAppBaseUrl(req);
-    const emailPayload = buildApprovalEmail(booking, baseUrl);
-    let sent = false;
-    let reason: string | undefined;
-
-    const transporter = getTransporter();
-    if (!transporter) {
-      reason = 'smtp_not_configured';
-    } else {
-      try {
-        const fromAddress = process.env.SMTP_FROM?.trim() || process.env.SMTP_USER?.trim();
-        await transporter.sendMail({
-          from: fromAddress,
-          to: ADMIN_APPROVAL_EMAIL,
-          subject: emailPayload.subject,
-          text: emailPayload.text,
-          html: emailPayload.html,
-        });
-        sent = true;
-      } catch (err) {
-        console.error('Failed to send approval email:', err);
-        reason = 'smtp_send_failed';
-      }
-    }
-
-    res.status(201).json({
-      booking: sanitizeBookingForUser(booking, false),
-      emailResult: {
-        sent,
-        reason,
-        adminEmail: ADMIN_APPROVAL_EMAIL,
-        approvalUrl: emailPayload.approvalUrl,
-        mailtoUrl: emailPayload.mailtoUrl,
-      },
-    });
-  });
-
-  app.post('/api/bookings/:id/decision', (req, res) => {
-    const bookingId = req.params.id;
-    const body = req.body ?? {};
-    const decision = body.decision === 'approve' ? 'approve' : body.decision === 'reject' ? 'reject' : null;
-    const token = typeof body.token === 'string' ? body.token.trim() : '';
-    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
-
-    if (!decision) {
-      res.status(400).json({ error: 'Invalid decision.' });
-      return;
-    }
-
-    const booking = dbState.bookings.find((b) => b.id === bookingId);
-    if (!booking) {
-      res.status(404).json({ error: 'Booking not found.' });
-      return;
-    }
-
-    const user = getAuthenticatedUser(req);
-    const isAdminSession = Boolean(user && ADMIN_EMAILS.has(user.email.toLowerCase()));
-    const hasValidToken = Boolean(token && safeEqualHex(token, booking.approvalToken));
-
-    if (!isAdminSession && !hasValidToken) {
-      res.status(403).json({ error: 'Admin permission or valid approval link token required.' });
-      return;
-    }
-
-    if (booking.status !== 'pending') {
-      res.json({ booking: sanitizeBookingForUser(booking, false) });
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    booking.approvedBy = isAdminSession && user ? user.email : ADMIN_APPROVAL_EMAIL;
-    booking.approvedAt = nowIso;
-    booking.updatedAt = nowIso;
-
-    if (decision === 'approve') {
-      booking.status = 'approved';
-      booking.receiptNumber = generateReceiptNumber();
-      if (note) booking.adminNote = note;
-      dbState.takenSlots.forEach((s) => {
-        if (s.bookingId === booking.id) {
-          s.status = 'approved';
+      if (type === 'court') {
+        if (!date || !court || court < 1 || court > 6 || !slotKeys.length) {
+          res.status(400).json({ error: 'Select a valid court, date, and time slot.' });
+          return;
         }
-      });
-    } else {
-      booking.status = 'rejected';
-      booking.adminNote = note || 'Payment could not be verified.';
-      dbState.takenSlots = dbState.takenSlots.filter((s) => s.bookingId !== booking.id);
-    }
+      }
 
-    saveDb();
-    res.json({ booking: sanitizeBookingForUser(booking, false) });
-  });
+      const nowIso = new Date().toISOString();
+      const bookingId = `BK${Date.now()}${crypto.randomInt(100, 999)}`;
+      const approvalToken = crypto.randomBytes(20).toString('hex');
+
+      const booking: StoredBooking = {
+        id: bookingId,
+        userId: user.userId,
+        userName: user.name,
+        userEmail: user.email,
+        userPhone: user.phone,
+        memberId: user.memberId,
+        userPhotoDataUrl: user.photoDataUrl,
+        type,
+        title,
+        summary,
+        date,
+        court,
+        slotKeys,
+        slotHours,
+        category,
+        preferredTime,
+        amount: Math.round(amount),
+        baseAmount: Math.round(Number.isFinite(baseAmount) ? baseAmount : amount),
+        discountPercent: Number.isFinite(discountPercent) ? discountPercent : 0,
+        discountLabel,
+        paymentMethod,
+        utr: paymentMethod === 'UPI' ? utr : undefined,
+        associationId,
+        level,
+        status: 'pending',
+        approvalToken,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const slots: StoredSlot[] =
+        type === 'court' && date && court
+          ? slotKeys.map((slotKey, idx) => ({
+              slotKey,
+              date,
+              court,
+              hour: slotHours[idx] ?? 8,
+              bookingId,
+              userId: user.userId,
+              status: 'pending',
+              createdAt: nowIso,
+            }))
+          : [];
+
+      try {
+        await store.createBookingWithSlots(booking, slots);
+      } catch (err) {
+        if (isSlotConflictError(err)) {
+          res.status(409).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
+
+      const baseUrl = getAppBaseUrl(req);
+      const emailPayload = buildApprovalEmail(booking, baseUrl);
+      let sent = false;
+      let reason: string | undefined;
+
+      const transporter = getTransporter();
+      if (!transporter) {
+        reason = 'smtp_not_configured';
+      } else {
+        try {
+          const fromAddress = process.env.SMTP_FROM?.trim() || process.env.SMTP_USER?.trim();
+          await transporter.sendMail({
+            from: fromAddress,
+            to: ADMIN_APPROVAL_EMAIL,
+            subject: emailPayload.subject,
+            text: emailPayload.text,
+            html: emailPayload.html,
+          });
+          sent = true;
+        } catch (err) {
+          console.error('Failed to send approval email:', err);
+          reason = 'smtp_send_failed';
+        }
+      }
+
+      res.status(201).json({
+        booking: sanitizeBookingForUser(booking, false),
+        emailResult: {
+          sent,
+          reason,
+          adminEmail: ADMIN_APPROVAL_EMAIL,
+          approvalUrl: emailPayload.approvalUrl,
+          mailtoUrl: emailPayload.mailtoUrl,
+        },
+      });
+    })
+  );
+
+  app.post(
+    '/api/bookings/:id/decision',
+    asyncRoute(async (req, res) => {
+      const bookingId = req.params.id;
+      const body = req.body ?? {};
+      const decision =
+        body.decision === 'approve'
+          ? 'approve'
+          : body.decision === 'reject'
+          ? 'reject'
+          : null;
+      const token = typeof body.token === 'string' ? body.token.trim() : '';
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
+
+      if (!decision) {
+        res.status(400).json({ error: 'Invalid decision.' });
+        return;
+      }
+
+      const existing = await store.findBookingById(bookingId);
+      if (!existing) {
+        res.status(404).json({ error: 'Booking not found.' });
+        return;
+      }
+
+      const user = await getAuthenticatedUser(req);
+      const isAdminSession = Boolean(user && ADMIN_EMAILS.has(user.email.toLowerCase()));
+      const hasValidToken = Boolean(token && safeEqualHex(token, existing.approvalToken));
+
+      if (!isAdminSession && !hasValidToken) {
+        res.status(403).json({ error: 'Admin permission or valid approval link token required.' });
+        return;
+      }
+
+      if (existing.status !== 'pending') {
+        res.json({ booking: sanitizeBookingForUser(existing, false) });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const updated = await store.applyBookingDecision(bookingId, {
+        status: decision === 'approve' ? 'approved' : 'rejected',
+        receiptNumber: decision === 'approve' ? generateReceiptNumber() : undefined,
+        adminNote:
+          decision === 'reject' ? note || 'Payment could not be verified.' : note || undefined,
+        approvedBy: isAdminSession && user ? user.email : ADMIN_APPROVAL_EMAIL,
+        approvedAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'Booking not found.' });
+        return;
+      }
+
+      res.json({ booking: sanitizeBookingForUser(updated, false) });
+    })
+  );
 
   // --- Reviews ---
-  app.get('/api/reviews', (_req, res) => {
-    const reviews = [...dbState.reviews].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    res.json({ reviews });
-  });
+  app.get(
+    '/api/reviews',
+    asyncRoute(async (_req, res) => {
+      const reviews = await store.listReviews();
+      res.json({ reviews });
+    })
+  );
 
-  app.post('/api/reviews', (req, res) => {
-    const user = getAuthenticatedUser(req);
-    if (!user) {
-      res.status(401).json({ error: 'Sign in required.' });
-      return;
-    }
-    const body = req.body ?? {};
-    const rating = Number(body.rating);
-    const text = typeof body.text === 'string' ? body.text.trim() : '';
+  app.post(
+    '/api/reviews',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Sign in required.' });
+        return;
+      }
+      const body = req.body ?? {};
+      const rating = Number(body.rating);
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
 
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-      res.status(400).json({ error: 'Choose a rating between 1 and 5.' });
-      return;
-    }
-    if (text.length < 3 || text.length > 600) {
-      res.status(400).json({ error: 'Write a short review (3–600 characters).' });
-      return;
-    }
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        res.status(400).json({ error: 'Choose a rating between 1 and 5.' });
+        return;
+      }
+      if (text.length < 3 || text.length > 600) {
+        res.status(400).json({ error: 'Write a short review (3–600 characters).' });
+        return;
+      }
 
-    const review: StoredReview = {
-      id: `RV${Date.now()}${crypto.randomInt(10, 99)}`,
-      userId: user.userId,
-      name: user.name,
-      rating,
-      text,
-      createdAt: new Date().toISOString(),
-    };
-    dbState.reviews.unshift(review);
-    saveDb();
-    res.status(201).json({ review });
-  });
+      const review: StoredReview = {
+        id: `RV${Date.now()}${crypto.randomInt(10, 99)}`,
+        userId: user.userId,
+        name: user.name,
+        rating,
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      await store.createReview(review);
+      res.status(201).json({ review });
+    })
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
