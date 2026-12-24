@@ -7,6 +7,7 @@ import nodemailer from 'nodemailer';
 import { fileURLToPath } from 'url';
 import {
   createAcademyStore,
+  isAdminSchemaMissingError,
   isSlotConflictError,
   StoredBooking,
   StoredReview,
@@ -30,8 +31,70 @@ const ADMIN_EMAILS = new Set([ADMIN_APPROVAL_EMAIL, ADMIN_PORTAL_EMAIL, 'sarita.
 const ADMIN_REFERENCE_PHOTO_URL = '/assets/aistudio/Screenshot_2026-12-24_at_9.46.56_PM_bab01ee6.png';
 
 const pendingFaceTokens = new Map<string, number>();
+const revokedAdminTokenHashes = new Set<string>();
+const fallbackSigningSecret = crypto.randomBytes(32).toString('hex');
 
 const store = createAcademyStore(__dirname);
+
+function getEnvAdminPassword(): string {
+  return (process.env.ADMIN_PORTAL_PASSWORD || '').trim();
+}
+
+function isEnvAdminPasswordSet(): boolean {
+  return getEnvAdminPassword().length >= 6;
+}
+
+function getAdminSigningKey(): string {
+  const seed =
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    getEnvAdminPassword() ||
+    fallbackSigningSecret;
+  return sha256(`featherstrike-admin-session:${seed}`);
+}
+
+function createSignedAdminToken(email: string, expiresAtMs: number): string {
+  const payload = Buffer.from(
+    JSON.stringify({ email: email.toLowerCase(), exp: expiresAtMs, n: crypto.randomBytes(12).toString('hex') }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', getAdminSigningKey()).update(payload).digest('base64url');
+  return `adm.${payload}.${sig}`;
+}
+
+function verifySignedAdminToken(token: string): { email: string; expiresAt: string } | null {
+  if (!token || !token.startsWith('adm.')) return null;
+  if (revokedAdminTokenHashes.has(sha256(token))) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getAdminSigningKey())
+    .update(payload)
+    .digest('base64url');
+  if (!safeEqualHex(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      email?: string;
+      exp?: number;
+    };
+    if (!parsed.email || typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) {
+      return null;
+    }
+    return { email: parsed.email.toLowerCase(), expiresAt: new Date(parsed.exp).toISOString() };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveAdminSessionEmail(token: string): Promise<string | null> {
+  if (!token) return null;
+  if (revokedAdminTokenHashes.has(sha256(token))) return null;
+  const signed = verifySignedAdminToken(token);
+  if (signed) return signed.email;
+  const session = await store.findValidAdminSession(sha256(token), new Date().toISOString());
+  return session ? session.email : null;
+}
 
 async function getAuthenticatedAdminEmail(req: express.Request): Promise<string | null> {
   const adminHeader = (req.headers['x-admin-token'] as string | undefined) || '';
@@ -39,8 +102,8 @@ async function getAuthenticatedAdminEmail(req: express.Request): Promise<string 
   const token = adminHeader.trim() || (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '');
   if (!token) return null;
 
-  const session = await store.findValidAdminSession(sha256(token), new Date().toISOString());
-  if (session) return session.email;
+  const sessionEmail = await resolveAdminSessionEmail(token);
+  if (sessionEmail) return sessionEmail;
 
   const user = await getAuthenticatedUser(req);
   if (user && ADMIN_EMAILS.has(user.email.toLowerCase())) {
@@ -50,32 +113,36 @@ async function getAuthenticatedAdminEmail(req: express.Request): Promise<string 
 }
 
 async function createAdminSession(email: string): Promise<string> {
-  const rawToken = crypto.randomBytes(32).toString('hex');
   const now = new Date();
   const expires = new Date(now.getTime() + 1000 * 60 * 60 * 12);
-  await store.createAdminSession({
-    tokenHash: sha256(rawToken),
-    email: email.toLowerCase(),
-    createdAt: now.toISOString(),
-    expiresAt: expires.toISOString(),
-  });
+  const rawToken = createSignedAdminToken(email, expires.getTime());
+  try {
+    await store.createAdminSession({
+      tokenHash: sha256(rawToken),
+      email: email.toLowerCase(),
+      createdAt: now.toISOString(),
+      expiresAt: expires.toISOString(),
+    });
+  } catch (err) {
+    console.warn('Admin session DB save skipped; signed token remains valid:', err);
+  }
   return rawToken;
 }
 
-function consumeFaceToken(token: string): boolean {
+function peekFaceToken(token: string): boolean {
   const now = Date.now();
   for (const [k, exp] of pendingFaceTokens.entries()) {
     if (exp <= now) pendingFaceTokens.delete(k);
   }
   if (!token) return false;
   const exp = pendingFaceTokens.get(token);
-  if (!exp || exp <= now) return false;
-  pendingFaceTokens.delete(token);
-  return true;
+  return Boolean(exp && exp > now);
 }
 
-function isEnvAdminPasswordSet(): boolean {
-  return Boolean(process.env.ADMIN_PORTAL_PASSWORD && process.env.ADMIN_PORTAL_PASSWORD.length >= 6);
+function consumeFaceToken(token: string): boolean {
+  const ok = peekFaceToken(token);
+  if (ok) pendingFaceTokens.delete(token);
+  return ok;
 }
 
 function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
@@ -490,11 +557,11 @@ async function startServer() {
   app.get(
     '/api/admin/auth/status',
     asyncRoute(async (_req, res) => {
-      const savedConfig = await store.getAdminConfig();
-      const passwordConfigured = isEnvAdminPasswordSet() || Boolean(savedConfig);
+      const envSet = isEnvAdminPasswordSet();
+      const savedConfig = envSet ? null : await store.getAdminConfig();
       res.json({
         adminEmail: ADMIN_PORTAL_EMAIL,
-        passwordConfigured,
+        passwordConfigured: envSet || Boolean(savedConfig),
         referencePhotoUrl: ADMIN_REFERENCE_PHOTO_URL,
       });
     })
@@ -551,7 +618,7 @@ async function startServer() {
     asyncRoute(async (req, res) => {
       if (isEnvAdminPasswordSet()) {
         res.status(409).json({
-          error: 'Admin password is already configured via server environment.',
+          error: 'Admin password is already configured via server environment. Sign in instead.',
         });
         return;
       }
@@ -569,30 +636,40 @@ async function startServer() {
       const faceVerificationToken =
         typeof body.faceVerificationToken === 'string' ? body.faceVerificationToken.trim() : '';
 
-      if (!consumeFaceToken(faceVerificationToken)) {
+      if (!peekFaceToken(faceVerificationToken)) {
         res.status(403).json({
           error: 'Face scan verification required (or expired). Complete Step 1 again.',
         });
-        return;
-      }
-      if (email !== ADMIN_PORTAL_EMAIL) {
-        res.status(403).json({ error: 'Only the authorized admin email can set up this portal.' });
         return;
       }
       if (password.length < 8 || password.length > 100) {
         res.status(400).json({ error: 'Choose an admin password with at least 8 characters.' });
         return;
       }
+      if (email !== ADMIN_PORTAL_EMAIL) {
+        consumeFaceToken(faceVerificationToken);
+        res.status(403).json({ error: 'Only the authorized admin email can set up this portal.' });
+        return;
+      }
 
       const { salt, hash } = hashPassword(password);
-      await store.saveAdminConfig({
-        id: 'primary',
-        email: ADMIN_PORTAL_EMAIL,
-        passwordSalt: salt,
-        passwordHash: hash,
-        updatedAt: new Date().toISOString(),
-      });
+      try {
+        await store.saveAdminConfig({
+          id: 'primary',
+          email: ADMIN_PORTAL_EMAIL,
+          passwordSalt: salt,
+          passwordHash: hash,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        if (isAdminSchemaMissingError(err)) {
+          res.status(503).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
 
+      consumeFaceToken(faceVerificationToken);
       const token = await createAdminSession(ADMIN_PORTAL_EMAIL);
       res.status(201).json({
         token,
@@ -614,24 +691,25 @@ async function startServer() {
       const faceVerificationToken =
         typeof body.faceVerificationToken === 'string' ? body.faceVerificationToken.trim() : '';
 
-      if (!consumeFaceToken(faceVerificationToken)) {
+      if (!peekFaceToken(faceVerificationToken)) {
         res.status(403).json({
           error: 'Face scan verification is required before signing in. Please complete Step 1 again.',
         });
-        return;
-      }
-      if (email !== ADMIN_PORTAL_EMAIL) {
-        res.status(401).json({ error: 'Unauthorized email for the Admin Portal.' });
         return;
       }
       if (!password) {
         res.status(400).json({ error: 'Enter your admin password.' });
         return;
       }
+      if (email !== ADMIN_PORTAL_EMAIL) {
+        consumeFaceToken(faceVerificationToken);
+        res.status(401).json({ error: 'Unauthorized email for the Admin Portal.' });
+        return;
+      }
 
       let valid = false;
       if (isEnvAdminPasswordSet()) {
-        const expected = process.env.ADMIN_PORTAL_PASSWORD as string;
+        const expected = getEnvAdminPassword();
         const { salt, hash } = hashPassword(expected);
         const attempt = hashPassword(password, salt).hash;
         valid = safeEqualHex(attempt, hash);
@@ -639,7 +717,8 @@ async function startServer() {
         const saved = await store.getAdminConfig();
         if (!saved) {
           res.status(409).json({
-            error: 'Admin password has not been set up yet. Complete first-run password setup.',
+            error:
+              'Admin password has not been set up yet. Reload this page to set your password, or set ADMIN_PORTAL_PASSWORD in Render Environment Variables.',
           });
           return;
         }
@@ -647,6 +726,7 @@ async function startServer() {
         valid = safeEqualHex(attempt, saved.passwordHash);
       }
 
+      consumeFaceToken(faceVerificationToken);
       if (!valid) {
         res.status(401).json({ error: 'Incorrect admin password.' });
         return;
@@ -674,14 +754,14 @@ async function startServer() {
         res.status(401).json({ error: 'Not signed in as admin.' });
         return;
       }
-      const session = await store.findValidAdminSession(sha256(token), new Date().toISOString());
-      if (!session) {
+      const sessionEmail = await resolveAdminSessionEmail(token);
+      if (!sessionEmail) {
         res.status(401).json({ error: 'Admin session expired.' });
         return;
       }
       res.json({
         admin: {
-          email: session.email,
+          email: sessionEmail,
           role: 'admin',
           name: 'Academy Admin',
         },
@@ -696,7 +776,9 @@ async function startServer() {
       const authHeader = req.headers.authorization || '';
       const token = adminHeader.trim() || (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '');
       if (token) {
-        await store.deleteAdminSession(sha256(token));
+        const hash = sha256(token);
+        revokedAdminTokenHashes.add(hash);
+        await store.deleteAdminSession(hash);
       }
       res.json({ ok: true });
     })

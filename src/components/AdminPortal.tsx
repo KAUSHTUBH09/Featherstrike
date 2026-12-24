@@ -17,7 +17,7 @@ import {
   Phone,
   IndianRupee,
 } from 'lucide-react';
-import { api, getAdminToken } from '../lib/api';
+import { api, ApiError, getAdminToken } from '../lib/api';
 import { ACADEMY_CONFIG, formatTimestamp } from '../lib/constants';
 import { analyzeFaceAgainstReference } from '../lib/faceScan';
 import {
@@ -248,12 +248,13 @@ export function AdminPortal({ onExit, onBookingChanged }: AdminPortalProps) {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Admin sign-in failed.';
       setAuthError(msg);
-      // Single-use face token is consumed on attempt; prompt fresh scan
-      if (msg.toLowerCase().includes('face scan') || msg.toLowerCase().includes('expired')) {
-        setFaceToken('');
-        setMatchPct(null);
-      } else {
-        // Require a fresh scan after failed credential attempt for strict 2FA
+      const httpStatus = err instanceof ApiError ? err.status : 0;
+      if (httpStatus === 409) {
+        // Sync status so the user immediately sees the Setup vs Sign In mode
+        api.getAdminStatus().then(setStatus).catch(() => {});
+      }
+      // Clear single-use face token only on auth/face rejection (401/403), not on 5xx/network errors
+      if (httpStatus === 401 || httpStatus === 403) {
         setFaceToken('');
         setMatchPct(null);
       }

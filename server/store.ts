@@ -110,6 +110,38 @@ export function isSlotConflictError(err: unknown): err is SlotConflictError {
   return err instanceof Error && 'code' in err && (err as { code?: unknown }).code === 'SLOT_CONFLICT';
 }
 
+export interface AdminSchemaMissingError extends Error {
+  code: 'ADMIN_SCHEMA_MISSING';
+}
+
+export function isAdminSchemaMissingError(err: unknown): err is AdminSchemaMissingError {
+  return (
+    err instanceof Error &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 'ADMIN_SCHEMA_MISSING'
+  );
+}
+
+function isMissingTableError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    msg.includes('could not find the table') ||
+    msg.includes('does not exist')
+  );
+}
+
+function makeAdminSchemaMissingError(tableName: string): AdminSchemaMissingError {
+  const err = new Error(
+    `Database table "${tableName}" has not been created yet. Run the latest supabase/schema.sql in Supabase SQL Editor, or set ADMIN_PORTAL_PASSWORD in Render Environment Variables.`
+  ) as AdminSchemaMissingError;
+  err.code = 'ADMIN_SCHEMA_MISSING';
+  return err;
+}
+
 function makeSlotConflictError(): SlotConflictError {
   const err = new Error(
     'One of the selected court slots was just reserved by another player. Please pick another slot.'
@@ -236,6 +268,7 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
       autoRefreshToken: false,
     },
   });
+  const fallbackAdminSessions = new Map<string, StoredAdminSession>();
 
   return {
     mode: 'supabase',
@@ -487,7 +520,13 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
         .select('*')
         .eq('id', 'primary')
         .maybeSingle();
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (isMissingTableError(error)) {
+          console.warn('Supabase table admin_config not found; run updated supabase/schema.sql.');
+          return null;
+        }
+        throw new Error(error.message);
+      }
       if (!data) return null;
       return {
         id: String(data.id),
@@ -506,28 +545,61 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
         password_hash: config.passwordHash,
         updated_at: config.updatedAt,
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (isMissingTableError(error)) {
+          throw makeAdminSchemaMissingError('admin_config');
+        }
+        throw new Error(error.message);
+      }
     },
 
     async createAdminSession(session) {
-      await client.from('admin_sessions').delete().lt('expires_at', session.createdAt);
+      const nowMs = new Date(session.createdAt).getTime();
+      for (const [key, val] of fallbackAdminSessions.entries()) {
+        if (new Date(val.expiresAt).getTime() <= nowMs) fallbackAdminSessions.delete(key);
+      }
+      const { error: cleanupErr } = await client
+        .from('admin_sessions')
+        .delete()
+        .lt('expires_at', session.createdAt);
+      if (cleanupErr && isMissingTableError(cleanupErr)) {
+        fallbackAdminSessions.set(session.tokenHash, session);
+        return;
+      }
       const { error } = await client.from('admin_sessions').insert({
         token_hash: session.tokenHash,
         email: session.email.toLowerCase(),
         created_at: session.createdAt,
         expires_at: session.expiresAt,
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (isMissingTableError(error)) {
+          console.warn('Supabase table admin_sessions not found; using fallback session store.');
+          fallbackAdminSessions.set(session.tokenHash, session);
+          return;
+        }
+        throw new Error(error.message);
+      }
     },
 
     async findValidAdminSession(tokenHash, nowIso) {
+      const nowMs = new Date(nowIso).getTime();
+      const cached = fallbackAdminSessions.get(tokenHash);
+      if (cached && new Date(cached.expiresAt).getTime() > nowMs) {
+        return cached;
+      }
       const { data, error } = await client
         .from('admin_sessions')
         .select('*')
         .eq('token_hash', tokenHash)
         .gt('expires_at', nowIso)
         .maybeSingle();
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (isMissingTableError(error)) {
+          return cached && new Date(cached.expiresAt).getTime() > nowMs ? cached : null;
+        }
+        throw new Error(error.message);
+      }
       if (!data) return null;
       return {
         tokenHash: String(data.token_hash),
@@ -538,8 +610,11 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
     },
 
     async deleteAdminSession(tokenHash) {
+      fallbackAdminSessions.delete(tokenHash);
       const { error } = await client.from('admin_sessions').delete().eq('token_hash', tokenHash);
-      if (error) throw new Error(error.message);
+      if (error && !isMissingTableError(error)) {
+        throw new Error(error.message);
+      }
     },
   };
 }
