@@ -23,9 +23,60 @@ const PORT = Number(process.env.PORT || 3000);
 const ADMIN_APPROVAL_EMAIL = (process.env.ADMIN_APPROVAL_EMAIL || 'kaushtubhanime09@gmail.com')
   .trim()
   .toLowerCase();
-const ADMIN_EMAILS = new Set([ADMIN_APPROVAL_EMAIL, 'sarita.viren1983@gmail.com']);
+const ADMIN_PORTAL_EMAIL = (process.env.ADMIN_PORTAL_EMAIL || 'kaushtubh.sharma.26ece@bmu.edu.in')
+  .trim()
+  .toLowerCase();
+const ADMIN_EMAILS = new Set([ADMIN_APPROVAL_EMAIL, ADMIN_PORTAL_EMAIL, 'sarita.viren1983@gmail.com']);
+const ADMIN_REFERENCE_PHOTO_URL = '/assets/aistudio/Screenshot_2026-12-24_at_9.46.56_PM_bab01ee6.png';
+
+const pendingFaceTokens = new Map<string, number>();
 
 const store = createAcademyStore(__dirname);
+
+async function getAuthenticatedAdminEmail(req: express.Request): Promise<string | null> {
+  const adminHeader = (req.headers['x-admin-token'] as string | undefined) || '';
+  const authHeader = req.headers.authorization || '';
+  const token = adminHeader.trim() || (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '');
+  if (!token) return null;
+
+  const session = await store.findValidAdminSession(sha256(token), new Date().toISOString());
+  if (session) return session.email;
+
+  const user = await getAuthenticatedUser(req);
+  if (user && ADMIN_EMAILS.has(user.email.toLowerCase())) {
+    return user.email;
+  }
+  return null;
+}
+
+async function createAdminSession(email: string): Promise<string> {
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const now = new Date();
+  const expires = new Date(now.getTime() + 1000 * 60 * 60 * 12);
+  await store.createAdminSession({
+    tokenHash: sha256(rawToken),
+    email: email.toLowerCase(),
+    createdAt: now.toISOString(),
+    expiresAt: expires.toISOString(),
+  });
+  return rawToken;
+}
+
+function consumeFaceToken(token: string): boolean {
+  const now = Date.now();
+  for (const [k, exp] of pendingFaceTokens.entries()) {
+    if (exp <= now) pendingFaceTokens.delete(k);
+  }
+  if (!token) return false;
+  const exp = pendingFaceTokens.get(token);
+  if (!exp || exp <= now) return false;
+  pendingFaceTokens.delete(token);
+  return true;
+}
+
+function isEnvAdminPasswordSet(): boolean {
+  return Boolean(process.env.ADMIN_PORTAL_PASSWORD && process.env.ADMIN_PORTAL_PASSWORD.length >= 6);
+}
 
 function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
   const actualSalt = salt || crypto.randomBytes(16).toString('hex');
@@ -426,8 +477,8 @@ async function startServer() {
         res.status(401).json({ error: 'Unauthorized.' });
         return;
       }
-      const isAdmin = ADMIN_EMAILS.has(user.email.toLowerCase());
-      if (booking.userId !== user.userId && !isAdmin) {
+      const adminEmail = await getAuthenticatedAdminEmail(req);
+      if (!adminEmail && booking.userId !== user.userId) {
         res.status(403).json({ error: 'Forbidden.' });
         return;
       }
@@ -435,16 +486,261 @@ async function startServer() {
     })
   );
 
+  // --- Dedicated Admin Portal Auth (Face Scan + Admin Email + Password) ---
+  app.get(
+    '/api/admin/auth/status',
+    asyncRoute(async (_req, res) => {
+      const savedConfig = await store.getAdminConfig();
+      const passwordConfigured = isEnvAdminPasswordSet() || Boolean(savedConfig);
+      res.json({
+        adminEmail: ADMIN_PORTAL_EMAIL,
+        passwordConfigured,
+        referencePhotoUrl: ADMIN_REFERENCE_PHOTO_URL,
+      });
+    })
+  );
+
+  app.post(
+    '/api/admin/face-verify',
+    asyncRoute(async (req, res) => {
+      const body = req.body ?? {};
+      const livePhotoDataUrl = typeof body.livePhotoDataUrl === 'string' ? body.livePhotoDataUrl : '';
+      const score = Number(body.matchScore);
+      const brightness = Number(body.brightness);
+      const variance = Number(body.variance);
+
+      if (
+        livePhotoDataUrl.length < 100 ||
+        livePhotoDataUrl.length > 150000 ||
+        !/^data:image\/(jpeg|jpg|png|webp);base64,/.test(livePhotoDataUrl)
+      ) {
+        res.status(400).json({ error: 'Please capture a clear live camera photo.' });
+        return;
+      }
+      if (!Number.isFinite(brightness) || brightness < 25 || brightness > 235) {
+        res.status(400).json({
+          error: 'Lighting is too dark or overexposed. Face the light and scan again.',
+        });
+        return;
+      }
+      if (!Number.isFinite(variance) || variance < 10) {
+        res.status(400).json({
+          error: 'No clear face detected in frame. Center your face clearly in the scanner and retry.',
+        });
+        return;
+      }
+      if (!Number.isFinite(score) || score < 0.42) {
+        res.status(401).json({
+          error: 'Face scan did not sufficiently match the registered admin photo. Center your face in even lighting and try again.',
+        });
+        return;
+      }
+
+      const token = crypto.randomBytes(24).toString('hex');
+      pendingFaceTokens.set(token, Date.now() + 5 * 60 * 1000);
+      res.json({
+        verified: true,
+        faceVerificationToken: token,
+        matchScore: Math.round(score * 100),
+      });
+    })
+  );
+
+  app.post(
+    '/api/admin/auth/setup',
+    asyncRoute(async (req, res) => {
+      if (isEnvAdminPasswordSet()) {
+        res.status(409).json({
+          error: 'Admin password is already configured via server environment.',
+        });
+        return;
+      }
+      const existingConfig = await store.getAdminConfig();
+      if (existingConfig) {
+        res.status(409).json({
+          error: 'Admin password has already been claimed. Please sign in.',
+        });
+        return;
+      }
+
+      const body = req.body ?? {};
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      const faceVerificationToken =
+        typeof body.faceVerificationToken === 'string' ? body.faceVerificationToken.trim() : '';
+
+      if (!consumeFaceToken(faceVerificationToken)) {
+        res.status(403).json({
+          error: 'Face scan verification required (or expired). Complete Step 1 again.',
+        });
+        return;
+      }
+      if (email !== ADMIN_PORTAL_EMAIL) {
+        res.status(403).json({ error: 'Only the authorized admin email can set up this portal.' });
+        return;
+      }
+      if (password.length < 8 || password.length > 100) {
+        res.status(400).json({ error: 'Choose an admin password with at least 8 characters.' });
+        return;
+      }
+
+      const { salt, hash } = hashPassword(password);
+      await store.saveAdminConfig({
+        id: 'primary',
+        email: ADMIN_PORTAL_EMAIL,
+        passwordSalt: salt,
+        passwordHash: hash,
+        updatedAt: new Date().toISOString(),
+      });
+
+      const token = await createAdminSession(ADMIN_PORTAL_EMAIL);
+      res.status(201).json({
+        token,
+        admin: {
+          email: ADMIN_PORTAL_EMAIL,
+          role: 'admin',
+          name: 'Academy Admin',
+        },
+      });
+    })
+  );
+
+  app.post(
+    '/api/admin/auth/login',
+    asyncRoute(async (req, res) => {
+      const body = req.body ?? {};
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      const faceVerificationToken =
+        typeof body.faceVerificationToken === 'string' ? body.faceVerificationToken.trim() : '';
+
+      if (!consumeFaceToken(faceVerificationToken)) {
+        res.status(403).json({
+          error: 'Face scan verification is required before signing in. Please complete Step 1 again.',
+        });
+        return;
+      }
+      if (email !== ADMIN_PORTAL_EMAIL) {
+        res.status(401).json({ error: 'Unauthorized email for the Admin Portal.' });
+        return;
+      }
+      if (!password) {
+        res.status(400).json({ error: 'Enter your admin password.' });
+        return;
+      }
+
+      let valid = false;
+      if (isEnvAdminPasswordSet()) {
+        const expected = process.env.ADMIN_PORTAL_PASSWORD as string;
+        const { salt, hash } = hashPassword(expected);
+        const attempt = hashPassword(password, salt).hash;
+        valid = safeEqualHex(attempt, hash);
+      } else {
+        const saved = await store.getAdminConfig();
+        if (!saved) {
+          res.status(409).json({
+            error: 'Admin password has not been set up yet. Complete first-run password setup.',
+          });
+          return;
+        }
+        const attempt = hashPassword(password, saved.passwordSalt).hash;
+        valid = safeEqualHex(attempt, saved.passwordHash);
+      }
+
+      if (!valid) {
+        res.status(401).json({ error: 'Incorrect admin password.' });
+        return;
+      }
+
+      const token = await createAdminSession(ADMIN_PORTAL_EMAIL);
+      res.json({
+        token,
+        admin: {
+          email: ADMIN_PORTAL_EMAIL,
+          role: 'admin',
+          name: 'Academy Admin',
+        },
+      });
+    })
+  );
+
+  app.get(
+    '/api/admin/auth/me',
+    asyncRoute(async (req, res) => {
+      const adminHeader = (req.headers['x-admin-token'] as string | undefined) || '';
+      const authHeader = req.headers.authorization || '';
+      const token = adminHeader.trim() || (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '');
+      if (!token) {
+        res.status(401).json({ error: 'Not signed in as admin.' });
+        return;
+      }
+      const session = await store.findValidAdminSession(sha256(token), new Date().toISOString());
+      if (!session) {
+        res.status(401).json({ error: 'Admin session expired.' });
+        return;
+      }
+      res.json({
+        admin: {
+          email: session.email,
+          role: 'admin',
+          name: 'Academy Admin',
+        },
+      });
+    })
+  );
+
+  app.post(
+    '/api/admin/auth/logout',
+    asyncRoute(async (req, res) => {
+      const adminHeader = (req.headers['x-admin-token'] as string | undefined) || '';
+      const authHeader = req.headers.authorization || '';
+      const token = adminHeader.trim() || (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '');
+      if (token) {
+        await store.deleteAdminSession(sha256(token));
+      }
+      res.json({ ok: true });
+    })
+  );
+
   app.get(
     '/api/admin/bookings',
     asyncRoute(async (req, res) => {
-      const user = await getAuthenticatedUser(req);
-      if (!user || !ADMIN_EMAILS.has(user.email.toLowerCase())) {
+      const adminEmail = await getAuthenticatedAdminEmail(req);
+      if (!adminEmail) {
         res.status(403).json({ error: 'Admin access required.' });
         return;
       }
       const all = await store.listAllBookings();
       res.json({ bookings: all.map((b) => sanitizeBookingForUser(b, false)) });
+    })
+  );
+
+  app.get(
+    '/api/admin/members',
+    asyncRoute(async (req, res) => {
+      const adminEmail = await getAuthenticatedAdminEmail(req);
+      if (!adminEmail) {
+        res.status(403).json({ error: 'Admin access required.' });
+        return;
+      }
+      const [users, bookings] = await Promise.all([
+        store.listAllUsers(),
+        store.listAllBookings(),
+      ]);
+      const countMap = new Map<string, number>();
+      bookings.forEach((b) => countMap.set(b.userId, (countMap.get(b.userId) || 0) + 1));
+
+      const members = users.map((u) => ({
+        userId: u.userId,
+        name: u.name,
+        email: u.email,
+        phone: u.phone,
+        memberId: u.memberId,
+        photoDataUrl: u.photoDataUrl,
+        createdAt: u.createdAt,
+        bookingCount: countMap.get(u.userId) || 0,
+      }));
+      res.json({ members });
     })
   );
 
@@ -640,8 +936,8 @@ async function startServer() {
         return;
       }
 
-      const user = await getAuthenticatedUser(req);
-      const isAdminSession = Boolean(user && ADMIN_EMAILS.has(user.email.toLowerCase()));
+      const adminEmail = await getAuthenticatedAdminEmail(req);
+      const isAdminSession = Boolean(adminEmail);
       const hasValidToken = Boolean(token && safeEqualHex(token, existing.approvalToken));
 
       if (!isAdminSession && !hasValidToken) {
@@ -659,8 +955,10 @@ async function startServer() {
         status: decision === 'approve' ? 'approved' : 'rejected',
         receiptNumber: decision === 'approve' ? generateReceiptNumber() : undefined,
         adminNote:
-          decision === 'reject' ? note || 'Payment could not be verified.' : note || undefined,
-        approvedBy: isAdminSession && user ? user.email : ADMIN_APPROVAL_EMAIL,
+          decision === 'reject'
+            ? note || 'Payment could not be verified.'
+            : note || 'Congratulations! Welcome to Featherstrike Badminton Academy.',
+        approvedBy: adminEmail || ADMIN_PORTAL_EMAIL,
         approvedAt: nowIso,
         updatedAt: nowIso,
       });

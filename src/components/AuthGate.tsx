@@ -1,5 +1,15 @@
 import { useState, FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, BadgeCheck, AlertCircle, Lock, Mail, User as UserIcon, Phone } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BadgeCheck,
+  AlertCircle,
+  Lock,
+  Mail,
+  User as UserIcon,
+  Phone,
+  ShieldCheck,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import { ACADEMY_CONFIG } from '../lib/constants';
 import { UserProfile } from '../lib/types';
@@ -8,9 +18,10 @@ import { AcademyIdCard } from './AcademyIdCard';
 
 interface AuthGateProps {
   onAuthenticated: (profile: UserProfile) => void;
+  onOpenAdminPortal?: () => void;
 }
 
-export function AuthGate({ onAuthenticated }: AuthGateProps) {
+export function AuthGate({ onAuthenticated, onOpenAdminPortal }: AuthGateProps) {
   const [mode, setMode] = useState<'signup' | 'login'>('signup');
   const [step, setStep] = useState<1 | 2>(1);
 
@@ -436,6 +447,22 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                 <ArrowRight className="h-4 w-4" />
               </button>
             </form>
+          )}
+
+          {onOpenAdminPortal && (
+            <div className="pt-4 border-t border-sky-100 flex items-center justify-between gap-3">
+              <p className="text-xs text-academy-muted">
+                Academy administrator?
+              </p>
+              <button
+                type="button"
+                onClick={onOpenAdminPortal}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-academy-navy/15 bg-academy-ice px-3 py-1.5 text-xs font-bold text-academy-navy transition hover:bg-academy-navy hover:text-academy-lime cursor-pointer"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Admin Portal
+              </button>
+            </div>
           )}
         </div>
       </div>

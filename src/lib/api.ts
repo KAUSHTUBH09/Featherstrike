@@ -1,6 +1,27 @@
-import { BookingRecord, EmailDispatchResult, PendingJob, ReviewRecord, TakenSlotRecord, UserProfile } from './types';
+import {
+  AdminAuthStatus,
+  AdminMemberSummary,
+  AdminSessionProfile,
+  BookingRecord,
+  EmailDispatchResult,
+  PendingJob,
+  ReviewRecord,
+  TakenSlotRecord,
+  UserProfile,
+} from './types';
 
 const TOKEN_STORAGE_KEY = 'fs_session_token';
+
+// Admin session token is kept strictly in JS memory (never written to localStorage/sessionStorage)
+let inMemoryAdminToken: string | null = null;
+
+export function getAdminToken(): string | null {
+  return inMemoryAdminToken;
+}
+
+export function setAdminToken(token: string | null) {
+  inMemoryAdminToken = token;
+}
 
 export function getSessionToken(): string | null {
   try {
@@ -22,14 +43,25 @@ export function setSessionToken(token: string | null) {
   }
 }
 
-async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getSessionToken();
+async function apiRequest<T>(
+  path: string,
+  options: RequestInit = {},
+  useAdminToken = false
+): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...((options.headers as Record<string, string>) || {}),
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+
+  if (useAdminToken) {
+    if (inMemoryAdminToken) {
+      headers['X-Admin-Token'] = inMemoryAdminToken;
+    }
+  } else {
+    const token = getSessionToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
   }
 
   const response = await fetch(path, {
@@ -84,6 +116,78 @@ export const api = {
     }
   },
 
+  // --- Dedicated Admin Portal endpoints ---
+  async getAdminStatus(): Promise<AdminAuthStatus> {
+    return apiRequest<AdminAuthStatus>('/api/admin/auth/status', {}, true);
+  },
+
+  async verifyAdminFace(payload: {
+    livePhotoDataUrl: string;
+    matchScore: number;
+    brightness: number;
+    variance: number;
+  }): Promise<{ verified: boolean; faceVerificationToken: string; matchScore: number }> {
+    return apiRequest('/api/admin/face-verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, true);
+  },
+
+  async setupAdminPassword(payload: {
+    email: string;
+    password: string;
+    faceVerificationToken: string;
+  }): Promise<{ token: string; admin: AdminSessionProfile }> {
+    const res = await apiRequest<{ token: string; admin: AdminSessionProfile }>(
+      '/api/admin/auth/setup',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+    setAdminToken(res.token);
+    return res;
+  },
+
+  async adminLogin(payload: {
+    email: string;
+    password: string;
+    faceVerificationToken: string;
+  }): Promise<{ token: string; admin: AdminSessionProfile }> {
+    const res = await apiRequest<{ token: string; admin: AdminSessionProfile }>(
+      '/api/admin/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+    setAdminToken(res.token);
+    return res;
+  },
+
+  async adminMe(): Promise<{ admin: AdminSessionProfile }> {
+    return apiRequest('/api/admin/auth/me', {}, true);
+  },
+
+  async adminLogout(): Promise<void> {
+    try {
+      await apiRequest('/api/admin/auth/logout', { method: 'POST' }, true);
+    } finally {
+      setAdminToken(null);
+    }
+  },
+
+  async getAdminMembers(): Promise<{ members: AdminMemberSummary[] }> {
+    return apiRequest('/api/admin/members', {}, true);
+  },
+
+  async getAdminBookings(useAdminToken = false): Promise<{ bookings: BookingRecord[] }> {
+    return apiRequest('/api/admin/bookings', {}, useAdminToken);
+  },
+
+  // --- Member & Booking endpoints ---
   async getSlots(date: string): Promise<{ slots: TakenSlotRecord[] }> {
     return apiRequest<{ slots: TakenSlotRecord[] }>(`/api/slots?date=${encodeURIComponent(date)}`);
   },
@@ -109,18 +213,19 @@ export const api = {
     return apiRequest(`/api/bookings/${encodeURIComponent(id)}${qs}`);
   },
 
-  async getAdminBookings(): Promise<{ bookings: BookingRecord[] }> {
-    return apiRequest('/api/admin/bookings');
-  },
-
   async decideBooking(
     id: string,
-    payload: { decision: 'approve' | 'reject'; token?: string; note?: string }
+    payload: { decision: 'approve' | 'reject'; token?: string; note?: string },
+    useAdminToken = false
   ): Promise<{ booking: BookingRecord }> {
-    return apiRequest(`/api/bookings/${encodeURIComponent(id)}/decision`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return apiRequest(
+      `/api/bookings/${encodeURIComponent(id)}/decision`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      useAdminToken
+    );
   },
 
   async getReviews(): Promise<{ reviews: ReviewRecord[] }> {

@@ -77,12 +77,29 @@ export interface StoredReview {
   createdAt: string;
 }
 
+export interface StoredAdminConfig {
+  id: string;
+  email: string;
+  passwordSalt: string;
+  passwordHash: string;
+  updatedAt: string;
+}
+
+export interface StoredAdminSession {
+  tokenHash: string;
+  email: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
 interface DatabaseShape {
   users: StoredUser[];
   sessions: StoredSession[];
   bookings: StoredBooking[];
   takenSlots: StoredSlot[];
   reviews: StoredReview[];
+  adminConfig?: StoredAdminConfig | null;
+  adminSessions: StoredAdminSession[];
 }
 
 export interface SlotConflictError extends Error {
@@ -127,6 +144,12 @@ export interface AcademyStore {
   ): Promise<StoredBooking | null>;
   listReviews(): Promise<StoredReview[]>;
   createReview(review: StoredReview): Promise<void>;
+  listAllUsers(): Promise<StoredUser[]>;
+  getAdminConfig(): Promise<StoredAdminConfig | null>;
+  saveAdminConfig(config: StoredAdminConfig): Promise<void>;
+  createAdminSession(session: StoredAdminSession): Promise<void>;
+  findValidAdminSession(tokenHash: string, nowIso: string): Promise<StoredAdminSession | null>;
+  deleteAdminSession(tokenHash: string): Promise<void>;
 }
 
 // --- Supabase row mappers ---
@@ -447,6 +470,77 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
       });
       if (error) throw new Error(error.message);
     },
+
+    async listAllUsers() {
+      const { data, error } = await client
+        .from('users')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (error) throw new Error(error.message);
+      return (data || []).map((r) => userFromRow(r as Record<string, unknown>));
+    },
+
+    async getAdminConfig() {
+      const { data, error } = await client
+        .from('admin_config')
+        .select('*')
+        .eq('id', 'primary')
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) return null;
+      return {
+        id: String(data.id),
+        email: String(data.email),
+        passwordSalt: String(data.password_salt),
+        passwordHash: String(data.password_hash),
+        updatedAt: String(data.updated_at),
+      };
+    },
+
+    async saveAdminConfig(config) {
+      const { error } = await client.from('admin_config').upsert({
+        id: config.id,
+        email: config.email.toLowerCase(),
+        password_salt: config.passwordSalt,
+        password_hash: config.passwordHash,
+        updated_at: config.updatedAt,
+      });
+      if (error) throw new Error(error.message);
+    },
+
+    async createAdminSession(session) {
+      await client.from('admin_sessions').delete().lt('expires_at', session.createdAt);
+      const { error } = await client.from('admin_sessions').insert({
+        token_hash: session.tokenHash,
+        email: session.email.toLowerCase(),
+        created_at: session.createdAt,
+        expires_at: session.expiresAt,
+      });
+      if (error) throw new Error(error.message);
+    },
+
+    async findValidAdminSession(tokenHash, nowIso) {
+      const { data, error } = await client
+        .from('admin_sessions')
+        .select('*')
+        .eq('token_hash', tokenHash)
+        .gt('expires_at', nowIso)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) return null;
+      return {
+        tokenHash: String(data.token_hash),
+        email: String(data.email),
+        createdAt: String(data.created_at),
+        expiresAt: String(data.expires_at),
+      };
+    },
+
+    async deleteAdminSession(tokenHash) {
+      const { error } = await client.from('admin_sessions').delete().eq('token_hash', tokenHash);
+      if (error) throw new Error(error.message);
+    },
   };
 }
 
@@ -461,6 +555,8 @@ function createLocalStore(baseDir: string): AcademyStore {
     bookings: [],
     takenSlots: [],
     reviews: [],
+    adminConfig: null,
+    adminSessions: [],
   });
 
   const loadDb = (): DatabaseShape => {
@@ -478,6 +574,8 @@ function createLocalStore(baseDir: string): AcademyStore {
         bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
         takenSlots: Array.isArray(parsed.takenSlots) ? parsed.takenSlots : [],
         reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
+        adminConfig: parsed.adminConfig || null,
+        adminSessions: Array.isArray(parsed.adminSessions) ? parsed.adminSessions : [],
       };
     } catch {
       return emptyDb();
@@ -597,6 +695,42 @@ function createLocalStore(baseDir: string): AcademyStore {
 
     async createReview(review) {
       state.reviews.unshift(review);
+      saveDb();
+    },
+
+    async listAllUsers() {
+      return [...state.users].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    },
+
+    async getAdminConfig() {
+      return state.adminConfig || null;
+    },
+
+    async saveAdminConfig(config) {
+      state.adminConfig = config;
+      saveDb();
+    },
+
+    async createAdminSession(session) {
+      const nowMs = new Date(session.createdAt).getTime();
+      state.adminSessions = (state.adminSessions || []).filter(
+        (s) => new Date(s.expiresAt).getTime() > nowMs
+      );
+      state.adminSessions.push(session);
+      saveDb();
+    },
+
+    async findValidAdminSession(tokenHash, nowIso) {
+      const nowMs = new Date(nowIso).getTime();
+      return (
+        (state.adminSessions || []).find(
+          (s) => s.tokenHash === tokenHash && new Date(s.expiresAt).getTime() > nowMs
+        ) || null
+      );
+    },
+
+    async deleteAdminSession(tokenHash) {
+      state.adminSessions = (state.adminSessions || []).filter((s) => s.tokenHash !== tokenHash);
       saveDb();
     },
   };

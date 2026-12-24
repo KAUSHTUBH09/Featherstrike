@@ -11,6 +11,10 @@ services:
         value: production
       - key: ADMIN_APPROVAL_EMAIL
         value: kaushtubhanime09@gmail.com
+      - key: ADMIN_PORTAL_EMAIL
+        value: kaushtubh.sharma.26ece@bmu.edu.in
+      - key: ADMIN_PORTAL_PASSWORD
+        sync: false
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY

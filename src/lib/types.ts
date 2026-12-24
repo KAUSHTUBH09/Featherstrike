@@ -10,6 +10,29 @@ export interface UserProfile {
   updatedAt?: string;
 }
 
+export interface AdminMemberSummary {
+  userId: string;
+  name: string;
+  email: string;
+  phone: string;
+  memberId: string;
+  photoDataUrl: string;
+  createdAt?: string;
+  bookingCount: number;
+}
+
+export interface AdminAuthStatus {
+  adminEmail: string;
+  passwordConfigured: boolean;
+  referencePhotoUrl: string;
+}
+
+export interface AdminSessionProfile {
+  email: string;
+  role: 'admin';
+  name: string;
+}
+
 export type BookingType = 'court' | 'personal' | 'membership';
 export type BookingStatus = 'pending' | 'approved' | 'rejected';
 export type PaymentMethod = 'UPI' | 'Cash';

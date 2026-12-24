@@ -87,9 +87,28 @@ create table if not exists public.reviews (
 
 create index if not exists idx_reviews_created_at on public.reviews(created_at desc);
 
+create table if not exists public.admin_config (
+  id text primary key,
+  email text not null,
+  password_salt text not null,
+  password_hash text not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.admin_sessions (
+  token_hash text primary key,
+  email text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+
+create index if not exists idx_admin_sessions_expires_at on public.admin_sessions(expires_at);
+
 -- Lock down direct public access; only your Render server (using SUPABASE_SERVICE_ROLE_KEY) reads/writes these tables.
 alter table public.users enable row level security;
 alter table public.sessions enable row level security;
 alter table public.bookings enable row level security;
 alter table public.taken_slots enable row level security;
 alter table public.reviews enable row level security;
+alter table public.admin_config enable row level security;
+alter table public.admin_sessions enable row level security;

@@ -1,7 +1,12 @@
 export const ACADEMY_CONFIG = {
   name: 'Featherstrike Badminton Academy',
   adminEmail: 'kaushtubhanime09@gmail.com',
-  additionalAdminEmails: ['kaushtubhanime09@gmail.com', 'sarita.viren1983@gmail.com'],
+  adminPortalEmail: 'kaushtubh.sharma.26ece@bmu.edu.in',
+  additionalAdminEmails: [
+    'kaushtubhanime09@gmail.com',
+    'kaushtubh.sharma.26ece@bmu.edu.in',
+    'sarita.viren1983@gmail.com',
+  ],
   upiVpa: '7878007433.wallet@phonepe',
   phoneDisplay: '+91 78780 07433',
   address: 'Main Sports Complex, Featherstrike Arena',
@@ -11,6 +16,7 @@ export const ACADEMY_CONFIG = {
     hero: '/assets/aistudio/Screenshot_2026-12-23_at_10.01.54_PM_85babab4.png',
     history: '/assets/aistudio/Screenshot_2026-12-23_at_9.57.58_PM_ccd006ce.png',
     qr: '/assets/aistudio/image_e0aa939d.png',
+    adminPhoto: '/assets/aistudio/Screenshot_2026-12-24_at_9.46.56_PM_bab01ee6.png',
     courts: [
       '/assets/aistudio/Screenshot_2026-12-23_at_10.00.17_PM_7e568a6a.png',
       '/assets/aistudio/Screenshot_2026-12-23_at_10.01.54_PM_85babab4.png',

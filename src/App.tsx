@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Receipt, IdCard, ShieldCheck, LogOut } from 'lucide-react';
+import { Receipt, IdCard, ShieldCheck, LogOut, Bell } from 'lucide-react';
 import { api, getSessionToken, setSessionToken } from './lib/api';
-import { ACADEMY_CONFIG, isAdminEmail } from './lib/constants';
-import { PendingJob, UserProfile } from './lib/types';
+import { ACADEMY_CONFIG } from './lib/constants';
+import { BookingRecord, PendingJob, UserProfile } from './lib/types';
 import { IntroAnimation } from './components/IntroAnimation';
 import { AuthGate } from './components/AuthGate';
 import { CourtBooking } from './components/CourtBooking';
@@ -11,10 +11,13 @@ import { AcademyPlans } from './components/AcademyPlans';
 import { ReviewsSection } from './components/ReviewsSection';
 import { PaymentModal } from './components/PaymentModal';
 import { MyBookingsModal } from './components/MyBookingsModal';
-import { AdminApprovalsModal } from './components/AdminApprovalsModal';
+import { AdminPortal } from './components/AdminPortal';
 import { ApprovalLinkView } from './components/ApprovalLinkModal';
+import { NotificationPopup } from './components/NotificationPopup';
+import { ReceiptView } from './components/ReceiptView';
 
 const INTRO_STORAGE_KEY = 'fs_intro_done';
+const ACK_NOTIF_KEY = 'fs_ack_booking_notifs_v1';
 
 function readInitialApprovalParams(): { id: string; token: string } | null {
   try {
@@ -28,6 +31,15 @@ function readInitialApprovalParams(): { id: string; token: string } | null {
   return null;
 }
 
+function readInitialAdminFlag(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('admin') === '1' || window.location.pathname === '/admin';
+  } catch {
+    return false;
+  }
+}
+
 function wasIntroPlayed(): boolean {
   try {
     return window.sessionStorage.getItem(INTRO_STORAGE_KEY) === '1';
@@ -36,12 +48,32 @@ function wasIntroPlayed(): boolean {
   }
 }
 
+function loadAckIds(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(ACK_NOTIF_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveAckIds(ids: Set<string>) {
+  try {
+    window.localStorage.setItem(ACK_NOTIF_KEY, JSON.stringify(Array.from(ids)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export default function App() {
   const [approvalLink, setApprovalLink] = useState<{ id: string; token: string } | null>(() =>
     readInitialApprovalParams()
   );
+  const [adminPortalOpen, setAdminPortalOpen] = useState<boolean>(() => readInitialAdminFlag());
   const [introDone, setIntroDone] = useState<boolean>(() => {
-    if (readInitialApprovalParams()) return true;
+    if (readInitialApprovalParams() || readInitialAdminFlag()) return true;
     if (getSessionToken()) return true;
     return wasIntroPlayed();
   });
@@ -51,9 +83,13 @@ export default function App() {
   const [paymentJob, setPaymentJob] = useState<PendingJob | null>(null);
   const [memberPortalOpen, setMemberPortalOpen] = useState(false);
   const [memberPortalTab, setMemberPortalTab] = useState<'bookings' | 'id'>('bookings');
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [highlightedBookingId, setHighlightedBookingId] = useState<string | null>(null);
   const [slotsRefreshKey, setSlotsRefreshKey] = useState(0);
+
+  // Live approval/welcome notifications state
+  const [ackIds, setAckIds] = useState<Set<string>>(() => loadAckIds());
+  const [activeNotif, setActiveNotif] = useState<BookingRecord | null>(null);
+  const [receiptBooking, setReceiptBooking] = useState<BookingRecord | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
     if (!getSessionToken()) {
@@ -64,9 +100,7 @@ export default function App() {
     api
       .me()
       .then((res) => {
-        if (active) {
-          setProfile(res.profile);
-        }
+        if (active) setProfile(res.profile);
       })
       .catch(() => {
         setSessionToken(null);
@@ -79,6 +113,50 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // Poll member bookings every 4s to trigger "Congratulations! Welcome to Featherstrike Academy!" popup
+  useEffect(() => {
+    if (!profile || adminPortalOpen || approvalLink) return;
+    let active = true;
+
+    const checkUpdates = () => {
+      api
+        .getMyBookings()
+        .then((res) => {
+          if (!active) return;
+          const decided = res.bookings.filter(
+            (b) => b.status === 'approved' || b.status === 'rejected'
+          );
+          const unacked = decided.filter((b) => !ackIds.has(`${b.id}:${b.status}`));
+          setUnreadCount(unacked.length);
+
+          if (unacked.length > 0 && !paymentJob && !receiptBooking) {
+            setActiveNotif(unacked[0]);
+          }
+        })
+        .catch(() => {
+          // Keep polling silently
+        });
+    };
+
+    checkUpdates();
+    const timer = window.setInterval(checkUpdates, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [profile, adminPortalOpen, approvalLink, ackIds, paymentJob, receiptBooking]);
+
+  const handleDismissNotif = (booking: BookingRecord) => {
+    const key = `${booking.id}:${booking.status}`;
+    setAckIds((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      saveAckIds(next);
+      return next;
+    });
+    setActiveNotif(null);
+  };
 
   const handleIntroComplete = () => {
     try {
@@ -94,11 +172,23 @@ export default function App() {
     setProfile(null);
     setPaymentJob(null);
     setMemberPortalOpen(false);
-    setAdminOpen(false);
+    setActiveNotif(null);
+    setReceiptBooking(null);
   };
 
-  const userIsAdmin = Boolean(profile && (profile.isAdmin || isAdminEmail(profile.email)));
   const occasionList = Object.values(ACADEMY_CONFIG.occasions).join(', ') + '.';
+
+  if (adminPortalOpen) {
+    return (
+      <AdminPortal
+        onExit={() => {
+          window.history.replaceState({}, '', '/');
+          setAdminPortalOpen(false);
+        }}
+        onBookingChanged={() => setSlotsRefreshKey((n) => n + 1)}
+      />
+    );
+  }
 
   if (approvalLink) {
     return (
@@ -106,7 +196,7 @@ export default function App() {
         bookingId={approvalLink.id}
         token={approvalLink.token}
         onExit={() => {
-          window.history.replaceState({}, '', window.location.pathname);
+          window.history.replaceState({}, '', '/');
           setApprovalLink(null);
         }}
       />
@@ -131,7 +221,12 @@ export default function App() {
   }
 
   if (!profile) {
-    return <AuthGate onAuthenticated={(saved) => setProfile(saved)} />;
+    return (
+      <AuthGate
+        onAuthenticated={(saved) => setProfile(saved)}
+        onOpenAdminPortal={() => setAdminPortalOpen(true)}
+      />
+    );
   }
 
   return (
@@ -167,26 +262,34 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            {userIsAdmin && (
-              <button
-                type="button"
-                onClick={() => setAdminOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-academy-lime px-3 py-1.5 text-xs font-bold text-academy-navy transition hover:bg-lime-300 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Approvals
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setAdminPortalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-academy-lime px-3 py-1.5 text-xs font-bold text-academy-navy transition hover:bg-lime-300 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Admin Portal</span>
+            </button>
             <button
               type="button"
               onClick={() => {
                 setMemberPortalTab('bookings');
                 setMemberPortalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer"
+              className="relative inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer"
+              title="My Bookings & Notifications"
             >
-              <Receipt className="h-3.5 w-3.5" />
+              {unreadCount > 0 ? (
+                <Bell className="h-3.5 w-3.5 text-academy-lime" />
+              ) : (
+                <Receipt className="h-3.5 w-3.5" />
+              )}
               <span className="hidden sm:inline">My Bookings</span>
+              {unreadCount > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-bold text-white">
+                  {unreadCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -298,10 +401,9 @@ export default function App() {
                 {ACADEMY_CONFIG.story}
               </p>
               <div className="border-t border-sky-100 pt-4 text-xs text-academy-muted space-y-1">
-                <p className="font-semibold text-academy-navy">Payment &amp; Booking Verification</p>
+                <p className="font-semibold text-academy-navy">Admin Verification &amp; Official Receipts</p>
                 <p>
-                  Every court, coaching, and membership payment is verified and approved directly by{' '}
-                  <span className="font-mono text-academy-navy">{ACADEMY_CONFIG.adminEmail}</span> with an instant official receipt.
+                  Every payment is reviewed inside the dedicated Featherstrike Admin Portal. Once approved, you receive an instant welcome notification and printable receipt.
                 </p>
               </div>
             </div>
@@ -347,22 +449,25 @@ export default function App() {
           <p className="font-semibold text-academy-navy">
             {ACADEMY_CONFIG.name} · {ACADEMY_CONFIG.address}
           </p>
-          <p>
-            Approvals: {ACADEMY_CONFIG.adminEmail} · Contact: {ACADEMY_CONFIG.phoneDisplay}
-          </p>
+          <div className="flex items-center gap-4">
+            <span>Contact: {ACADEMY_CONFIG.phoneDisplay}</span>
+            <button
+              type="button"
+              onClick={() => setAdminPortalOpen(true)}
+              className="font-semibold text-academy-blue hover:underline cursor-pointer"
+            >
+              Admin Portal
+            </button>
+          </div>
         </div>
       </footer>
 
       <PaymentModal
         job={paymentJob}
         profile={profile}
-        isAdmin={userIsAdmin}
+        isAdmin={false}
         onClose={() => setPaymentJob(null)}
         onBookingChanged={() => setSlotsRefreshKey((n) => n + 1)}
-        onOpenAdminApproval={(bookingId) => {
-          setHighlightedBookingId(bookingId);
-          setAdminOpen(true);
-        }}
       />
 
       <MyBookingsModal
@@ -372,14 +477,24 @@ export default function App() {
         onClose={() => setMemberPortalOpen(false)}
       />
 
-      {userIsAdmin && (
-        <AdminApprovalsModal
-          open={adminOpen}
-          adminEmail={profile.email}
-          highlightedBookingId={highlightedBookingId}
-          onBookingChanged={() => setSlotsRefreshKey((n) => n + 1)}
-          onClose={() => setAdminOpen(false)}
-        />
+      <NotificationPopup
+        booking={activeNotif}
+        onDismiss={() => activeNotif && handleDismissNotif(activeNotif)}
+        onViewReceipt={(b) => {
+          handleDismissNotif(b);
+          setReceiptBooking(b);
+        }}
+      />
+
+      {receiptBooking && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-academy-navy/75 p-4 backdrop-blur-xs overflow-y-auto">
+          <div className="my-auto w-full max-w-xl">
+            <ReceiptView
+              booking={receiptBooking}
+              onClose={() => setReceiptBooking(null)}
+            />
+          </div>
+        </div>
       )}
     </div>
   );
