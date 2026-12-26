@@ -26,9 +26,14 @@ export class AssistantError extends Error {
 let cachedClient: GoogleGenAI | null = null;
 let cachedApiKey = '';
 
+export function isGeminiConfigured(): boolean {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+}
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  if (!isGeminiConfigured()) {
     throw new AssistantError(
       'The AI assistant needs a Gemini API key configured in Settings > Secrets (or GEMINI_API_KEY in Render Environment Variables).',
       503

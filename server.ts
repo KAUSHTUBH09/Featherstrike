@@ -14,7 +14,13 @@ import {
   StoredSlot,
   StoredUser,
 } from './server/store';
-import { AssistantError, AssistantMessage, runAssistantChat } from './server/assistant';
+import {
+  AssistantError,
+  AssistantMessage,
+  isGeminiConfigured,
+  runAssistantChat,
+} from './server/assistant';
+import { runAcademyLookup } from './server/lookup';
 
 dotenv.config();
 
@@ -1098,13 +1104,17 @@ async function startServer() {
     })
   );
 
-  // --- AI Assistant (Server-side Gemini with live booking & slot context) ---
+  // --- AI Assistant & Live Academy Lookup ---
+  app.get('/api/assistant/status', (_req, res) => {
+    res.json({ mode: isGeminiConfigured() ? 'ai' : 'lookup' });
+  });
+
   app.post(
     '/api/assistant/chat',
     asyncRoute(async (req, res) => {
       const user = await getAuthenticatedUser(req);
       if (!user) {
-        res.status(401).json({ error: 'Please sign in to chat with Featherstrike Coach AI.' });
+        res.status(401).json({ error: 'Please sign in to chat with the Featherstrike assistant.' });
         return;
       }
 
@@ -1138,6 +1148,18 @@ async function startServer() {
         store.listSlots(),
       ]);
 
+      // When GEMINI_API_KEY is not configured (e.g. keyless Render deployment), use direct live DB lookup mode.
+      if (!isGeminiConfigured()) {
+        const reply = runAcademyLookup({
+          user,
+          userBookings,
+          allSlots,
+          latestMessage: messages[messages.length - 1].content,
+        });
+        res.json({ reply, mode: 'lookup' });
+        return;
+      }
+
       try {
         const reply = await runAssistantChat({
           user,
@@ -1145,7 +1167,7 @@ async function startServer() {
           allSlots,
           messages,
         });
-        res.json({ reply });
+        res.json({ reply, mode: 'ai' });
       } catch (err) {
         if (err instanceof AssistantError) {
           res.status(err.status).json({ error: err.message });

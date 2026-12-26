@@ -248,9 +248,13 @@ export const api = {
     });
   },
 
+  async getAssistantStatus(): Promise<{ mode: 'ai' | 'lookup' }> {
+    return apiRequest('/api/assistant/status');
+  },
+
   async askAssistant(
     messages: Array<{ role: 'user' | 'assistant'; content: string }>
-  ): Promise<{ reply: string }> {
+  ): Promise<{ reply: string; mode: 'ai' | 'lookup' }> {
     return apiRequest('/api/assistant/chat', {
       method: 'POST',
       body: JSON.stringify({ messages }),

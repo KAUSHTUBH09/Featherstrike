@@ -139,6 +139,7 @@ interface AssistantChatProps {
 
 export function AssistantChat({ profile }: AssistantChatProps) {
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'ai' | 'lookup' | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -146,6 +147,21 @@ export function AssistantChat({ profile }: AssistantChatProps) {
   const [lastFailedText, setLastFailedText] = useState('');
   const [listening, setListening] = useState(false);
   const [speechSupported] = useState<boolean>(() => Boolean(getSpeechRecognitionCtor()));
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getAssistantStatus()
+      .then((res) => {
+        if (active) setMode(res.mode);
+      })
+      .catch(() => {
+        // Leave null until first request
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -203,6 +219,7 @@ export function AssistantChat({ profile }: AssistantChatProps) {
         content: m.content,
       }));
       const res = await api.askAssistant(payload);
+      if (res.mode) setMode(res.mode);
       setMessages((prev) => [
         ...prev,
         {
@@ -292,10 +309,12 @@ export function AssistantChat({ profile }: AssistantChatProps) {
           <div className="flex items-center justify-between gap-3 bg-academy-navy px-4 py-3.5 text-white shrink-0">
             <div className="min-w-0">
               <h2 className="font-display text-2xl font-extrabold italic uppercase leading-none text-academy-lime tracking-wide">
-                Coach AI
+                {mode === 'lookup' ? 'Academy Helper' : 'Coach AI'}
               </h2>
               <p className="text-[11px] text-sky-200 truncate mt-0.5">
-                Live slots · Bookings · Badminton tips
+                {mode === 'lookup'
+                  ? 'Live Academy Lookup · Slots, bookings & rates'
+                  : 'Live slots · Bookings · Badminton tips'}
               </p>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -469,7 +488,7 @@ export function AssistantChat({ profile }: AssistantChatProps) {
         ) : (
           <>
             <MessageSquare className="h-4 w-4" />
-            <span>Coach AI</span>
+            <span>{mode === 'lookup' ? 'Academy Helper' : 'Coach AI'}</span>
           </>
         )}
       </button>
