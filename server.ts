@@ -14,6 +14,7 @@ import {
   StoredSlot,
   StoredUser,
 } from './server/store';
+import { AssistantError, AssistantMessage, runAssistantChat } from './server/assistant';
 
 dotenv.config();
 
@@ -1094,6 +1095,64 @@ async function startServer() {
       };
       await store.createReview(review);
       res.status(201).json({ review });
+    })
+  );
+
+  // --- AI Assistant (Server-side Gemini with live booking & slot context) ---
+  app.post(
+    '/api/assistant/chat',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in to chat with Featherstrike Coach AI.' });
+        return;
+      }
+
+      const rawMessages = req.body?.messages;
+      if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
+        res.status(400).json({ error: 'Send a message to start chatting.' });
+        return;
+      }
+
+      const messages: AssistantMessage[] = rawMessages
+        .slice(-12)
+        .filter((m): m is AssistantMessage =>
+          Boolean(m) &&
+          typeof m === 'object' &&
+          (m.role === 'user' || m.role === 'assistant') &&
+          typeof m.content === 'string' &&
+          m.content.trim().length > 0
+        )
+        .map((m) => ({
+          role: m.role,
+          content: m.content.trim().slice(0, 1200),
+        }));
+
+      if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+        res.status(400).json({ error: 'Please enter a question for the assistant.' });
+        return;
+      }
+
+      const [userBookings, allSlots] = await Promise.all([
+        store.listBookingsByUser(user.userId),
+        store.listSlots(),
+      ]);
+
+      try {
+        const reply = await runAssistantChat({
+          user,
+          userBookings,
+          allSlots,
+          messages,
+        });
+        res.json({ reply });
+      } catch (err) {
+        if (err instanceof AssistantError) {
+          res.status(err.status).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
     })
   );
 

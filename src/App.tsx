@@ -15,6 +15,7 @@ import { AdminPortal } from './components/AdminPortal';
 import { ApprovalLinkView } from './components/ApprovalLinkModal';
 import { NotificationPopup } from './components/NotificationPopup';
 import { ReceiptView } from './components/ReceiptView';
+import { AssistantChat } from './components/AssistantChat';
 
 const INTRO_STORAGE_KEY = 'fs_intro_done';
 const ACK_NOTIF_KEY = 'fs_ack_booking_notifs_v1';
@@ -496,6 +497,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <AssistantChat profile={profile} />
     </div>
   );
 }

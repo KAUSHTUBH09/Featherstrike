@@ -247,4 +247,13 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
+
+  async askAssistant(
+    messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  ): Promise<{ reply: string }> {
+    return apiRequest('/api/assistant/chat', {
+      method: 'POST',
+      body: JSON.stringify({ messages }),
+    });
+  },
 };
