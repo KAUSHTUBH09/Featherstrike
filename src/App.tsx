@@ -16,6 +16,7 @@ import { ApprovalLinkView } from './components/ApprovalLinkModal';
 import { NotificationPopup } from './components/NotificationPopup';
 import { ReceiptView } from './components/ReceiptView';
 import { AssistantChat } from './components/AssistantChat';
+import { TermsSection } from './components/TermsSection';
 
 const INTRO_STORAGE_KEY = 'fs_intro_done';
 const ACK_NOTIF_KEY = 'fs_ack_booking_notifs_v1';
@@ -443,6 +444,8 @@ export default function App() {
         </section>
 
         <ReviewsSection profile={profile} />
+
+        <TermsSection />
       </main>
 
       <footer className="no-print border-t border-academy-navy/10 bg-white/70">
@@ -450,8 +453,14 @@ export default function App() {
           <p className="font-semibold text-academy-navy">
             {ACADEMY_CONFIG.name} · {ACADEMY_CONFIG.address}
           </p>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <span>Contact: {ACADEMY_CONFIG.phoneDisplay}</span>
+            <a
+              href="#terms"
+              className="font-semibold text-academy-navy hover:text-academy-blue hover:underline"
+            >
+              Terms &amp; Conditions
+            </a>
             <button
               type="button"
               onClick={() => setAdminPortalOpen(true)}
