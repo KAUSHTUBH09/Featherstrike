@@ -4,6 +4,7 @@ import { Camera, RotateCcw, Upload, CheckCircle2, AlertCircle } from 'lucide-rea
 interface CameraCaptureProps {
   value: string;
   onChange: (dataUrl: string) => void;
+  theme?: 'light' | 'dark';
 }
 
 function compressImageToDataUrl(source: HTMLVideoElement | HTMLImageElement): string {
@@ -33,7 +34,8 @@ function compressImageToDataUrl(source: HTMLVideoElement | HTMLImageElement): st
   return result;
 }
 
-export function CameraCapture({ value, onChange }: CameraCaptureProps) {
+export function CameraCapture({ value, onChange, theme = 'light' }: CameraCaptureProps) {
+  const isDark = theme === 'dark';
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -119,7 +121,13 @@ export function CameraCapture({ value, onChange }: CameraCaptureProps) {
   return (
     <div className="space-y-3">
       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-        <div className="relative h-36 w-36 shrink-0 overflow-hidden rounded-2xl border-2 border-academy-blue/30 bg-academy-navy flex items-center justify-center">
+        <div
+          className={`relative h-36 w-36 shrink-0 overflow-hidden rounded-2xl border-2 flex items-center justify-center ${
+            isDark
+              ? 'border-academy-lime/45 bg-[#030f22] shadow-[0_0_24px_rgba(216,255,62,0.12)]'
+              : 'border-academy-blue/30 bg-academy-navy'
+          }`}
+        >
           <video
             ref={videoRef}
             playsInline
@@ -142,10 +150,10 @@ export function CameraCapture({ value, onChange }: CameraCaptureProps) {
         </div>
 
         <div className="flex-1 space-y-2.5">
-          <p className="text-sm font-medium text-academy-navy">
+          <p className={`text-sm font-medium ${isDark ? 'text-white' : 'text-academy-navy'}`}>
             Capture your live photo for your digital Academy ID card
           </p>
-          <p className="text-xs text-academy-muted">
+          <p className={`text-xs ${isDark ? 'text-sky-200/75' : 'text-academy-muted'}`}>
             Center your face in good lighting. Your photo is resized and stored privately on your ID profile.
           </p>
 
@@ -155,7 +163,11 @@ export function CameraCapture({ value, onChange }: CameraCaptureProps) {
                 type="button"
                 onClick={startCamera}
                 disabled={starting}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-academy-blue px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition disabled:opacity-60 cursor-pointer ${
+                  isDark
+                    ? 'bg-academy-lime text-academy-navy hover:bg-lime-300'
+                    : 'bg-academy-blue text-white hover:bg-blue-700'
+                }`}
               >
                 <Camera className="h-3.5 w-3.5" />
                 {starting ? 'Opening camera...' : value ? 'Retake live photo' : 'Open live camera'}
@@ -167,7 +179,7 @@ export function CameraCapture({ value, onChange }: CameraCaptureProps) {
                 <button
                   type="button"
                   onClick={captureFrame}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-academy-navy px-3.5 py-2 text-xs font-semibold text-academy-lime transition hover:bg-slate-800 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-academy-navy px-3.5 py-2 text-xs font-semibold text-academy-lime border border-academy-lime/40 transition hover:bg-slate-800 cursor-pointer"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Capture photo
@@ -175,7 +187,11 @@ export function CameraCapture({ value, onChange }: CameraCaptureProps) {
                 <button
                   type="button"
                   onClick={stopStream}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-3.5 py-2 text-xs font-semibold text-academy-navy transition hover:bg-sky-50 cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                    isDark
+                      ? 'border-white/20 bg-white/5 text-white hover:bg-white/10'
+                      : 'border-sky-200 bg-white text-academy-navy hover:bg-sky-50'
+                  }`}
                 >
                   Cancel
                 </button>
@@ -189,7 +205,11 @@ export function CameraCapture({ value, onChange }: CameraCaptureProps) {
                   onChange('');
                   startCamera();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-3 py-2 text-xs font-semibold text-academy-navy transition hover:bg-sky-50 cursor-pointer"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                  isDark
+                    ? 'border-white/20 bg-white/5 text-white hover:bg-white/10'
+                    : 'border-sky-200 bg-white text-academy-navy hover:bg-sky-50'
+                }`}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Reset
@@ -199,7 +219,11 @@ export function CameraCapture({ value, onChange }: CameraCaptureProps) {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-3 py-2 text-xs font-semibold text-academy-muted transition hover:border-academy-blue hover:text-academy-navy cursor-pointer"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                isDark
+                  ? 'border-white/20 bg-white/5 text-sky-100 hover:border-academy-lime/60 hover:text-white'
+                  : 'border-sky-200 bg-white text-academy-muted hover:border-academy-blue hover:text-academy-navy'
+              }`}
             >
               <Upload className="h-3.5 w-3.5" />
               Upload photo
@@ -217,14 +241,24 @@ export function CameraCapture({ value, onChange }: CameraCaptureProps) {
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+        <div
+          className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+            isDark
+              ? 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+              : 'border-amber-200 bg-amber-50 text-amber-900'
+          }`}
+        >
+          <AlertCircle className={`h-4 w-4 shrink-0 mt-0.5 ${isDark ? 'text-amber-300' : 'text-amber-600'}`} />
           <span>{error}</span>
         </div>
       )}
 
       {value && !cameraActive && (
-        <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+        <div
+          className={`flex items-center gap-1.5 text-xs font-medium ${
+            isDark ? 'text-emerald-300' : 'text-emerald-700'
+          }`}
+        >
           <CheckCircle2 className="h-4 w-4" />
           Live photo captured and ready for your Academy ID.
         </div>

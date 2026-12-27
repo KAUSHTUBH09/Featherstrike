@@ -18,9 +18,9 @@ import { ReceiptView } from './components/ReceiptView';
 import { AssistantChat } from './components/AssistantChat';
 import { TermsSection } from './components/TermsSection';
 import { Space3DScene } from './components/Space3DScene';
-import { Tilt3D } from './components/Tilt3D';
 import { HistorySection } from './components/HistorySection';
 import { OffersSection } from './components/OffersSection';
+import { HeroSection } from './components/HeroSection';
 
 const INTRO_STORAGE_KEY = 'fs_intro_done';
 const ACK_NOTIF_KEY = 'fs_ack_booking_notifs_v1';
@@ -330,64 +330,7 @@ export default function App() {
       </header>
 
       <main id="top" className="flex-1">
-        <section className="mx-auto max-w-6xl px-4 pt-12 pb-10 sm:pt-16 sm:pb-14 grid gap-10 lg:grid-cols-12 items-center">
-          <div className="lg:col-span-6 space-y-6">
-            <h1 className="font-display text-6xl sm:text-7xl lg:text-8xl font-extrabold italic uppercase leading-[0.92] text-white drop-shadow-[0_4px_24px_rgba(56,189,248,0.28)]">
-              Train hard.
-              <br />
-              <span className="text-academy-lime">Smash harder.</span>
-            </h1>
-            <p className="text-base sm:text-lg text-sky-100/90 max-w-lg leading-relaxed">
-              Featherstrike Badminton Academy. Real-time court booking, personal coaching, and structured training programmes from beginner to professional.
-            </p>
-            <div className="flex flex-wrap gap-3">
-              <a
-                href="#book"
-                className="rounded-xl bg-academy-lime px-6 py-3.5 text-sm font-bold text-academy-navy shadow-lg transition hover:bg-lime-300 whitespace-nowrap"
-              >
-                Book a court
-              </a>
-              <a
-                href="#join"
-                className="rounded-xl border border-white/30 bg-[#0b1739]/80 px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#132659] whitespace-nowrap"
-              >
-                Join the academy
-              </a>
-            </div>
-            <div className="grid grid-cols-3 gap-3 max-w-md pt-2">
-              <Tilt3D maxTilt={10} scale={1.04} className="rounded-2xl">
-                <div className="rounded-2xl border border-academy-navy/10 bg-white/95 px-4 py-3 shadow-lg">
-                  <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">6</p>
-                  <p className="text-xs font-medium text-academy-muted mt-1">indoor courts</p>
-                </div>
-              </Tilt3D>
-              <Tilt3D maxTilt={10} scale={1.04} className="rounded-2xl">
-                <div className="rounded-2xl border border-academy-navy/10 bg-white/95 px-4 py-3 shadow-lg">
-                  <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">4</p>
-                  <p className="text-xs font-medium text-academy-muted mt-1">training levels</p>
-                </div>
-              </Tilt3D>
-              <Tilt3D maxTilt={10} scale={1.04} className="rounded-2xl">
-                <div className="rounded-2xl border border-academy-navy/10 bg-white/95 px-4 py-3 shadow-lg">
-                  <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">5 AM</p>
-                  <p className="text-xs font-medium text-academy-muted mt-1">first session</p>
-                </div>
-              </Tilt3D>
-            </div>
-          </div>
-
-          <div className="lg:col-span-6">
-            <Tilt3D maxTilt={7} scale={1.02} className="rounded-3xl">
-              <div className="aspect-[4/3] w-full overflow-hidden rounded-3xl border border-white/25 shadow-[0_24px_70px_rgba(2,132,199,0.28)]">
-                <img
-                  src={ACADEMY_CONFIG.assets.hero}
-                  alt="Featherstrike indoor badminton hall"
-                  className="h-full w-full object-cover"
-                />
-              </div>
-            </Tilt3D>
-          </div>
-        </section>
+        <HeroSection />
 
         <CourtBooking
           onStartPayment={setPaymentJob}

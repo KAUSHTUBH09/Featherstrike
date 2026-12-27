@@ -32,6 +32,83 @@
   }
 }
 
+@layer utilities {
+  .preserve-3d {
+    transform-style: preserve-3d;
+  }
+  .perspective-1400 {
+    perspective: 1400px;
+  }
+  .animate-fs-float {
+    animation: fs-float 7s ease-in-out infinite;
+  }
+  .animate-fs-float-slow {
+    animation: fs-float-slow 9.5s ease-in-out infinite;
+  }
+  .animate-fs-sheen {
+    animation: fs-sheen 6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .animate-fs-enter {
+    animation: fs-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+@keyframes fs-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) rotateX(1.5deg) rotateY(-1.5deg);
+  }
+}
+
+@keyframes fs-float-slow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotateZ(0deg);
+  }
+  50% {
+    transform: translate3d(0, -7px, 0) rotateZ(0.8deg);
+  }
+}
+
+@keyframes fs-sheen {
+  0% {
+    transform: translate3d(-120%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.4;
+  }
+  42% {
+    transform: translate3d(220%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes fs-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fs-float,
+  .animate-fs-float-slow,
+  .animate-fs-sheen,
+  .animate-fs-enter {
+    animation: none !important;
+  }
+}
+
 @media print {
   body {
     background: #ffffff !important;
@@ -45,3 +122,4 @@
     break-inside: avoid;
   }
 }
+
