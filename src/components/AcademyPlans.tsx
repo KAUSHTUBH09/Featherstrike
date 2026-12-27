@@ -10,10 +10,10 @@ export function AcademyPlans({ onStartPayment }: AcademyPlansProps) {
   return (
     <section id="join" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
       <div className="mb-6 space-y-2">
-        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy">
+        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
           Join the academy
         </h2>
-        <div className="rounded-2xl bg-academy-navy px-5 py-3.5 text-sm text-white">
+        <div className="rounded-2xl border border-white/15 bg-academy-navy/90 backdrop-blur-sm px-5 py-3.5 text-sm text-white">
           <strong className="text-academy-lime">Eligibility:</strong> Advanced and Professional need a badminton association ID and at least state-level play. Beginner and Intermediate are open to all.
         </div>
       </div>
@@ -24,7 +24,7 @@ export function AcademyPlans({ onStartPayment }: AcademyPlansProps) {
             key={plan.name}
             className={`flex flex-col rounded-2xl border p-6 shadow-sm ${
               plan.name === 'Professional'
-                ? 'border-academy-navy bg-academy-navy text-white'
+                ? 'border-academy-lime/40 bg-academy-navy/95 text-white shadow-xl'
                 : 'border-academy-navy/10 bg-white text-academy-navy'
             }`}
           >

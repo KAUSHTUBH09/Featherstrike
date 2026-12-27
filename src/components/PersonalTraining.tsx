@@ -37,10 +37,10 @@ export function PersonalTraining({ onStartPayment }: PersonalTrainingProps) {
   return (
     <section id="coach" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
       <div className="mb-6 space-y-2">
-        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy">
+        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
           Personal training
         </h2>
-        <div className="rounded-2xl bg-academy-navy px-5 py-3.5 text-sm text-white">
+        <div className="rounded-2xl border border-white/15 bg-academy-navy/90 backdrop-blur-sm px-5 py-3.5 text-sm text-white">
           <strong className="text-academy-lime">Eligibility:</strong> Personal training is only for players with a badminton association ID who have played at least state level.
         </div>
       </div>

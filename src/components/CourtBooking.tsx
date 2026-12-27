@@ -112,10 +112,10 @@ export function CourtBooking({ onStartPayment, refreshKey = 0 }: CourtBookingPro
   return (
     <section id="book" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
       <div className="mb-8 space-y-2">
-        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy">
+        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
           Book your court
         </h2>
-        <p className="text-sm sm:text-base text-academy-muted max-w-2xl">
+        <p className="text-sm sm:text-base text-sky-100/85 max-w-2xl">
           1. Choose a court. 2. Pick a date and time. Courts 1 to 4 are open mornings and evenings. Courts 5 and 6 are open mornings only. Booked slots lock in real time.
         </p>
       </div>

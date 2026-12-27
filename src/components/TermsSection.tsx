@@ -53,10 +53,10 @@ export function TermsSection() {
   return (
     <section id="terms" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
       <div className="mb-8 space-y-2">
-        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy">
+        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
           Terms &amp; Conditions
         </h2>
-        <p className="text-sm text-academy-muted max-w-2xl leading-relaxed">
+        <p className="text-sm text-sky-100/85 max-w-2xl leading-relaxed">
           Guidelines covering court bookings, payments, approvals, discounts, memberships, and player conduct at {ACADEMY_CONFIG.name}.
         </p>
       </div>

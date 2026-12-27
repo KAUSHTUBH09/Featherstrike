@@ -58,10 +58,10 @@ export function ReviewsSection({ profile }: ReviewsSectionProps) {
   return (
     <section id="reviews" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
       <div className="mb-8 space-y-2">
-        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy">
+        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
           Feedback and reviews
         </h2>
-        <p className="text-sm text-academy-muted">
+        <p className="text-sm text-sky-100/85">
           Share your experience playing or training at Featherstrike.
         </p>
       </div>
@@ -139,7 +139,7 @@ export function ReviewsSection({ profile }: ReviewsSectionProps) {
 
         <div className="lg:col-span-7 space-y-3">
           {reviews.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-sky-300 bg-white/70 p-8 text-center text-sm text-academy-muted">
+            <div className="rounded-2xl border border-dashed border-white/40 bg-white/95 p-8 text-center text-sm text-academy-muted">
               No reviews yet. Be the first member to share your feedback.
             </div>
           ) : (

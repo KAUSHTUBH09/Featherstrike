@@ -17,6 +17,7 @@ import { NotificationPopup } from './components/NotificationPopup';
 import { ReceiptView } from './components/ReceiptView';
 import { AssistantChat } from './components/AssistantChat';
 import { TermsSection } from './components/TermsSection';
+import { SpaceBackground } from './components/SpaceBackground';
 
 const INTRO_STORAGE_KEY = 'fs_intro_done';
 const ACK_NOTIF_KEY = 'fs_ack_booking_notifs_v1';
@@ -211,8 +212,9 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="rounded-2xl bg-white/90 px-8 py-6 text-center shadow-lg border border-academy-navy/10 space-y-2">
+      <div className="relative isolate min-h-screen flex items-center justify-center p-6">
+        <SpaceBackground />
+        <div className="rounded-2xl bg-white/95 px-8 py-6 text-center shadow-2xl border border-white/20 space-y-2">
           <p className="font-display text-3xl font-extrabold italic uppercase text-academy-navy">
             Featherstrike
           </p>
@@ -224,16 +226,20 @@ export default function App() {
 
   if (!profile) {
     return (
-      <AuthGate
-        onAuthenticated={(saved) => setProfile(saved)}
-        onOpenAdminPortal={() => setAdminPortalOpen(true)}
-      />
+      <div className="relative isolate min-h-screen">
+        <SpaceBackground />
+        <AuthGate
+          onAuthenticated={(saved) => setProfile(saved)}
+          onOpenAdminPortal={() => setAdminPortalOpen(true)}
+        />
+      </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="no-print sticky top-0 z-30 border-b border-white/10 bg-academy-navy/95 text-white backdrop-blur-sm">
+    <div className="relative isolate min-h-screen flex flex-col">
+      <SpaceBackground />
+      <header className="no-print sticky top-0 z-30 border-b border-white/10 bg-[#040b24]/85 text-white backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <a
             href="#top"
@@ -325,24 +331,24 @@ export default function App() {
       <main id="top" className="flex-1">
         <section className="mx-auto max-w-6xl px-4 pt-12 pb-10 sm:pt-16 sm:pb-14 grid gap-10 lg:grid-cols-12 items-center">
           <div className="lg:col-span-6 space-y-6">
-            <h1 className="font-display text-6xl sm:text-7xl lg:text-8xl font-extrabold italic uppercase leading-[0.92] text-academy-navy">
+            <h1 className="font-display text-6xl sm:text-7xl lg:text-8xl font-extrabold italic uppercase leading-[0.92] text-white drop-shadow-[0_4px_24px_rgba(56,189,248,0.28)]">
               Train hard.
               <br />
-              Smash harder.
+              <span className="text-academy-lime">Smash harder.</span>
             </h1>
-            <p className="text-base sm:text-lg text-academy-muted max-w-lg leading-relaxed">
+            <p className="text-base sm:text-lg text-sky-100/90 max-w-lg leading-relaxed">
               Featherstrike Badminton Academy. Real-time court booking, personal coaching, and structured training programmes from beginner to professional.
             </p>
             <div className="flex flex-wrap gap-3">
               <a
                 href="#book"
-                className="rounded-xl bg-academy-blue px-6 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 whitespace-nowrap"
+                className="rounded-xl bg-academy-lime px-6 py-3.5 text-sm font-bold text-academy-navy shadow-lg transition hover:bg-lime-300 whitespace-nowrap"
               >
                 Book a court
               </a>
               <a
                 href="#join"
-                className="rounded-xl border border-academy-navy/15 bg-white px-6 py-3.5 text-sm font-bold text-academy-navy shadow-sm transition hover:bg-sky-50 whitespace-nowrap"
+                className="rounded-xl border border-white/30 bg-white/10 px-6 py-3.5 text-sm font-bold text-white backdrop-blur-sm transition hover:bg-white/20 whitespace-nowrap"
               >
                 Join the academy
               </a>
@@ -384,7 +390,7 @@ export default function App() {
         <AcademyPlans onStartPayment={setPaymentJob} />
 
         <section id="history" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
-          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy mb-6">
+          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)] mb-6">
             Our academy
           </h2>
           <div className="grid gap-6 lg:grid-cols-12 items-center rounded-3xl border border-academy-navy/10 bg-white p-5 sm:p-7 shadow-sm">
@@ -413,7 +419,7 @@ export default function App() {
         </section>
 
         <section id="offers" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
-          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy mb-6">
+          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)] mb-6">
             Offers
           </h2>
           <div className="grid gap-5 md:grid-cols-2">
@@ -438,7 +444,7 @@ export default function App() {
               <p className="text-sm text-academy-muted">{occasionList}</p>
             </div>
           </div>
-          <p className="mt-3 text-xs text-academy-muted">
+          <p className="mt-3 text-xs text-sky-200/85">
             Offers apply to the actual slot price and are not combined.
           </p>
         </section>
@@ -448,23 +454,23 @@ export default function App() {
         <TermsSection />
       </main>
 
-      <footer className="no-print border-t border-academy-navy/10 bg-white/70">
-        <div className="mx-auto max-w-6xl px-4 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-academy-muted">
-          <p className="font-semibold text-academy-navy">
+      <footer className="no-print border-t border-white/15 bg-[#040b24]/80 backdrop-blur-md">
+        <div className="mx-auto max-w-6xl px-4 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-sky-200/90">
+          <p className="font-semibold text-white">
             {ACADEMY_CONFIG.name} · {ACADEMY_CONFIG.address}
           </p>
           <div className="flex flex-wrap items-center gap-4">
             <span>Contact: {ACADEMY_CONFIG.phoneDisplay}</span>
             <a
               href="#terms"
-              className="font-semibold text-academy-navy hover:text-academy-blue hover:underline"
+              className="font-semibold text-white hover:text-academy-lime hover:underline"
             >
               Terms &amp; Conditions
             </a>
             <button
               type="button"
               onClick={() => setAdminPortalOpen(true)}
-              className="font-semibold text-academy-blue hover:underline cursor-pointer"
+              className="font-semibold text-academy-lime hover:underline cursor-pointer"
             >
               Admin Portal
             </button>
