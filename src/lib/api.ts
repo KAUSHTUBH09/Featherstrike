@@ -225,6 +225,10 @@ export const api = {
     return apiRequest<{ slots: TakenSlotRecord[] }>(`/api/slots?date=${encodeURIComponent(date)}`);
   },
 
+  async checkUtr(utr: string): Promise<{ valid: boolean; duplicate: boolean; reason?: string }> {
+    return apiRequest(`/api/payments/check-utr?utr=${encodeURIComponent(utr)}`);
+  },
+
   async createBooking(payload: PendingJob & {
     paymentMethod: 'UPI' | 'Cash';
     utr?: string;

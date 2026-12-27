@@ -21,6 +21,7 @@ import {
   runAssistantChat,
 } from './server/assistant';
 import { runAcademyLookup } from './server/lookup';
+import { validateUtrFormat } from './server/payments';
 
 dotenv.config();
 
@@ -969,6 +970,44 @@ async function startServer() {
     })
   );
 
+  app.get(
+    '/api/payments/check-utr',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in first.' });
+        return;
+      }
+      const raw = typeof req.query.utr === 'string' ? req.query.utr : '';
+      const check = validateUtrFormat(raw);
+      if (!check.valid) {
+        res.json({
+          valid: false,
+          duplicate: false,
+          reason: check.reason || 'Enter a valid 12-digit UTR from your UPI receipt.',
+        });
+        return;
+      }
+      const existingBookings = await store.listAllBookings();
+      const duplicate = existingBookings.some(
+        (b) =>
+          b.paymentMethod === 'UPI' &&
+          b.status !== 'rejected' &&
+          b.utr &&
+          b.utr.replace(/\D/g, '') === check.normalized
+      );
+      if (duplicate) {
+        res.json({
+          valid: false,
+          duplicate: true,
+          reason: 'This UTR has already been used on another booking. Each payment needs a unique UTR.',
+        });
+        return;
+      }
+      res.json({ valid: true, duplicate: false });
+    })
+  );
+
   app.post(
     '/api/bookings',
     asyncRoute(async (req, res) => {
@@ -1016,11 +1055,29 @@ async function startServer() {
         res.status(400).json({ error: 'Invalid booking amount.' });
         return;
       }
-      if (paymentMethod === 'UPI' && !/^\d{12}$/.test(utr)) {
-        res.status(400).json({
-          error: 'Enter the exact 12-digit UTR number from your payment app.',
-        });
-        return;
+      if (paymentMethod === 'UPI') {
+        const utrCheck = validateUtrFormat(utr);
+        if (!utrCheck.valid) {
+          res.status(400).json({
+            error: utrCheck.reason || 'Enter the exact 12-digit UTR number from your payment app.',
+          });
+          return;
+        }
+        const existingBookings = await store.listAllBookings();
+        const duplicate = existingBookings.find(
+          (b) =>
+            b.paymentMethod === 'UPI' &&
+            b.status !== 'rejected' &&
+            b.utr &&
+            b.utr.replace(/\D/g, '') === utrCheck.normalized
+        );
+        if (duplicate) {
+          res.status(409).json({
+            error:
+              'This UTR / Transaction ID has already been used for another booking. Please enter the unique 12-digit UTR from your latest payment.',
+          });
+          return;
+        }
       }
       if (
         (type === 'personal' || (type === 'membership' && (associationId || level))) &&

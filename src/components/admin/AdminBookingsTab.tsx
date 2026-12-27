@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   Printer,
   Search,
@@ -41,6 +44,30 @@ export function AdminBookingsTab({
   const [typeFilter, setTypeFilter] = useState<BookingType | 'all'>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'UPI' | 'Cash'>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [copiedUtrId, setCopiedUtrId] = useState<string | null>(null);
+
+  const utrCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of bookings) {
+      if (b.paymentMethod !== 'UPI' || !b.utr || b.status === 'rejected') continue;
+      const digits = b.utr.replace(/\D/g, '');
+      if (!digits) continue;
+      counts.set(digits, (counts.get(digits) || 0) + 1);
+    }
+    return counts;
+  }, [bookings]);
+
+  const handleCopyUtr = async (bookingId: string, utrVal: string) => {
+    try {
+      await navigator.clipboard.writeText(utrVal.replace(/\D/g, ''));
+      setCopiedUtrId(bookingId);
+      setTimeout(() => {
+        setCopiedUtrId((curr) => (curr === bookingId ? null : curr));
+      }, 1600);
+    } catch {
+      // Clipboard unavailable in restricted context
+    }
+  };
 
   const effectiveBookings = useMemo(() => {
     if (focusBookingId) {
@@ -351,11 +378,43 @@ export function AdminBookingsTab({
                         <strong className="text-slate-700">Mobile:</strong>{' '}
                         <span className="font-mono">+91 {b.userPhone}</span>
                       </p>
-                      <p>
+                      <p className="flex flex-wrap items-center gap-1.5">
                         <strong className="text-slate-700">Payment:</strong>{' '}
-                        <span className="font-mono text-slate-800 font-medium">
-                          {b.paymentMethod === 'UPI' ? `UPI · UTR ${b.utr}` : 'Cash on arrival'}
-                        </span>
+                        {b.paymentMethod === 'UPI' && b.utr ? (
+                          <>
+                            <span className="font-mono text-slate-800 font-medium">
+                              UPI · {b.utr}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyUtr(b.id, b.utr!)}
+                              className="inline-flex items-center gap-0.5 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                              title="Copy UTR to verify in bank statement"
+                            >
+                              {copiedUtrId === b.id ? (
+                                <>
+                                  <Check className="h-2.5 w-2.5 text-emerald-600" />
+                                  Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-2.5 w-2.5" />
+                                  Copy
+                                </>
+                              )}
+                            </button>
+                            {(utrCounts.get(b.utr.replace(/\D/g, '')) || 0) > 1 && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                                <AlertTriangle className="h-2.5 w-2.5" />
+                                Duplicate UTR
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="font-mono text-slate-800 font-medium">
+                            {b.paymentMethod === 'UPI' ? `UPI · ${b.utr || '—'}` : 'Cash on arrival'}
+                          </span>
+                        )}
                       </p>
                       {b.associationId && (
                         <p>
