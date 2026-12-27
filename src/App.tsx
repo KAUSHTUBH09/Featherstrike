@@ -19,8 +19,8 @@ import { AssistantChat } from './components/AssistantChat';
 import { TermsSection } from './components/TermsSection';
 import { Space3DScene } from './components/Space3DScene';
 import { Tilt3D } from './components/Tilt3D';
-import { Reveal3D } from './components/Reveal3D';
 import { HistorySection } from './components/HistorySection';
+import { OffersSection } from './components/OffersSection';
 
 const INTRO_STORAGE_KEY = 'fs_intro_done';
 const ACK_NOTIF_KEY = 'fs_ack_booking_notifs_v1';
@@ -181,8 +181,6 @@ export default function App() {
     setActiveNotif(null);
     setReceiptBooking(null);
   };
-
-  const occasionList = Object.values(ACADEMY_CONFIG.occasions).join(', ') + '.';
 
   if (adminPortalOpen) {
     return (
@@ -402,50 +400,11 @@ export default function App() {
 
         <HistorySection />
 
-        <Reveal3D>
-          <section id="offers" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
-            <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)] mb-6">
-              Offers
-            </h2>
-            <div className="grid gap-5 md:grid-cols-2">
-              <Tilt3D maxTilt={7} scale={1.02} className="rounded-2xl">
-                <div className="h-full rounded-2xl border border-white/15 bg-white/97 p-6 shadow-xl space-y-2">
-                  <h3 className="font-display text-2xl font-bold uppercase text-academy-navy">
-                    Weekend special
-                  </h3>
-                  <p className="font-display text-5xl font-extrabold italic text-academy-blue leading-none">
-                    15% off
-                  </p>
-                  <p className="text-sm text-academy-muted">
-                    Saturday and Sunday, on court bookings and single personal training sessions.
-                  </p>
-                </div>
-              </Tilt3D>
-              <Tilt3D maxTilt={7} scale={1.02} className="rounded-2xl">
-                <div className="h-full rounded-2xl border border-white/15 bg-white/97 p-6 shadow-xl space-y-2">
-                  <h3 className="font-display text-2xl font-bold uppercase text-academy-navy">
-                    Occasion offer
-                  </h3>
-                  <p className="font-display text-5xl font-extrabold italic text-academy-blue leading-none">
-                    Flat 29% off
-                  </p>
-                  <p className="text-sm text-academy-muted">{occasionList}</p>
-                </div>
-              </Tilt3D>
-            </div>
-            <p className="mt-3 text-xs text-sky-200/85">
-              Offers apply to the actual slot price and are not combined.
-            </p>
-          </section>
-        </Reveal3D>
+        <OffersSection />
 
-        <Reveal3D>
-          <ReviewsSection profile={profile} />
-        </Reveal3D>
+        <ReviewsSection profile={profile} />
 
-        <Reveal3D>
-          <TermsSection />
-        </Reveal3D>
+        <TermsSection />
       </main>
 
       <footer className="no-print border-t border-white/15 bg-[#040b24]/92">
