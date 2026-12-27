@@ -20,6 +20,7 @@ import { TermsSection } from './components/TermsSection';
 import { Space3DScene } from './components/Space3DScene';
 import { Tilt3D } from './components/Tilt3D';
 import { Reveal3D } from './components/Reveal3D';
+import { HistorySection } from './components/HistorySection';
 
 const INTRO_STORAGE_KEY = 'fs_intro_done';
 const ACK_NOTIF_KEY = 'fs_ack_booking_notifs_v1';
@@ -399,38 +400,7 @@ export default function App() {
 
         <AcademyPlans onStartPayment={setPaymentJob} />
 
-        <Reveal3D>
-          <section id="history" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
-            <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)] mb-6">
-              Our academy
-            </h2>
-            <Tilt3D maxTilt={4} scale={1.01} className="rounded-3xl">
-              <div className="grid gap-6 lg:grid-cols-12 items-center rounded-3xl border border-white/15 bg-white/97 p-5 sm:p-7 shadow-2xl">
-                <div className="lg:col-span-7 overflow-hidden rounded-2xl">
-                  <img
-                    src={ACADEMY_CONFIG.assets.history}
-                    alt="The full Featherstrike academy hall"
-                    className="w-full max-h-[460px] object-cover"
-                  />
-                </div>
-                <div className="lg:col-span-5 space-y-4">
-                  <h3 className="font-display text-3xl font-bold uppercase text-academy-navy">
-                    Our story
-                  </h3>
-                  <p className="text-sm sm:text-base text-academy-muted leading-relaxed">
-                    {ACADEMY_CONFIG.story}
-                  </p>
-                  <div className="border-t border-sky-100 pt-4 text-xs text-academy-muted space-y-1">
-                    <p className="font-semibold text-academy-navy">Admin Verification &amp; Official Receipts</p>
-                    <p>
-                      Every payment is reviewed inside the dedicated Featherstrike Admin Portal. Once approved, you receive an instant welcome notification and printable receipt.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </Tilt3D>
-          </section>
-        </Reveal3D>
+        <HistorySection />
 
         <Reveal3D>
           <section id="offers" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
