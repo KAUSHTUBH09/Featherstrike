@@ -51,47 +51,40 @@ const TERMS: TermItem[] = [
 
 export function TermsSection() {
   return (
-    <section id="terms" className="border-t border-slate-200 bg-white">
-      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-20">
-        <div className="mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-academy-blue">Policies &amp; Conduct</p>
-            <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase tracking-tight text-academy-navy">
-              Terms &amp; Conditions
-            </h2>
-          </div>
-          <p className="text-sm text-slate-600 max-w-md leading-relaxed">
-            Clear guidelines governing court bookings, payment verification, discounts, memberships, and player conduct at {ACADEMY_CONFIG.name}.
-          </p>
-        </div>
+    <section id="terms" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
+      <div className="mb-8 space-y-2">
+        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-academy-navy">
+          Terms &amp; Conditions
+        </h2>
+        <p className="text-sm text-academy-muted max-w-2xl leading-relaxed">
+          Guidelines covering court bookings, payments, approvals, discounts, memberships, and player conduct at {ACADEMY_CONFIG.name}.
+        </p>
+      </div>
 
-        <div className="grid gap-x-12 gap-y-8 md:grid-cols-2 border-t border-slate-200 pt-8">
+      <div className="rounded-3xl border border-academy-navy/10 bg-white p-6 sm:p-8 shadow-sm">
+        <div className="grid gap-x-10 gap-y-7 md:grid-cols-2">
           {TERMS.map((item) => (
-            <div key={item.number} className="space-y-2 pb-6 border-b border-slate-100">
-              <div className="flex items-baseline gap-3">
-                <span className="font-mono text-xs font-semibold text-academy-blue tabular-nums">
-                  {item.number}
-                </span>
-                <h3 className="font-display text-2xl font-bold uppercase tracking-wide text-academy-navy leading-tight">
-                  {item.title}
-                </h3>
-              </div>
-              <p className="text-sm text-slate-600 leading-relaxed pl-7">
+            <div key={item.number} className="space-y-1.5 border-t border-sky-100 pt-4 first:border-t-0 first:pt-0 md:[&:nth-child(2)]:border-t-0 md:[&:nth-child(2)]:pt-0">
+              <p className="font-mono text-xs font-semibold text-academy-blue tabular-nums">
+                {item.number}
+              </p>
+              <h3 className="font-display text-2xl font-bold uppercase text-academy-navy leading-tight">
+                {item.title}
+              </h3>
+              <p className="text-sm text-academy-muted leading-relaxed">
                 {item.body}
               </p>
             </div>
           ))}
         </div>
 
-        <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
+        <div className="mt-8 border-t border-sky-100 pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-academy-muted">
           <p>
-            Questions about these terms? Call{' '}
-            <span className="font-semibold text-academy-navy font-mono tabular-nums">
-              {ACADEMY_CONFIG.phoneDisplay}
-            </span>{' '}
-            or ask the Academy Helper chat.
+            Questions about these terms? Call <span className="font-semibold text-academy-navy">{ACADEMY_CONFIG.phoneDisplay}</span> or ask the Academy Helper chat.
           </p>
-          <p>{ACADEMY_CONFIG.address}</p>
+          <p className="text-academy-muted">
+            {ACADEMY_CONFIG.address}
+          </p>
         </div>
       </div>
     </section>
