@@ -607,6 +607,239 @@ async function startServer() {
     })
   );
 
+  // --- Password Reset (SMTP OTP + rate-limited fallback verification) ---
+  interface PasswordResetEntry {
+    codeHash: string;
+    expiresAt: number;
+    attempts: number;
+    lastRequestedAt: number;
+  }
+  const passwordResetCodes = new Map<string, PasswordResetEntry>();
+  const fallbackResetAttempts = new Map<string, { count: number; resetAt: number }>();
+
+  function sweepResetMaps() {
+    const now = Date.now();
+    for (const [k, v] of passwordResetCodes.entries()) {
+      if (v.expiresAt <= now) passwordResetCodes.delete(k);
+    }
+    for (const [k, v] of fallbackResetAttempts.entries()) {
+      if (v.resetAt <= now) fallbackResetAttempts.delete(k);
+    }
+  }
+
+  app.get(
+    '/api/auth/reset-status',
+    asyncRoute(async (_req, res) => {
+      res.json({
+        emailResetEnabled: Boolean(getTransporter()),
+      });
+    })
+  );
+
+  app.post(
+    '/api/auth/forgot-password',
+    asyncRoute(async (req, res) => {
+      sweepResetMaps();
+      const body = req.body ?? {};
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Enter a valid registered email address.' });
+        return;
+      }
+
+      const transporter = getTransporter();
+      if (!transporter) {
+        res.status(503).json({
+          emailResetEnabled: false,
+          error:
+            'Automated email delivery is not configured yet. Verify using your registered Mobile Number and Academy Member ID below, or contact the academy desk.',
+        });
+        return;
+      }
+
+      const now = Date.now();
+      const prev = passwordResetCodes.get(email);
+      if (prev && now - prev.lastRequestedAt < 30_000) {
+        res.status(429).json({
+          error: 'Please wait 30 seconds before requesting another reset code.',
+        });
+        return;
+      }
+
+      const neutralMsg =
+        'If an account exists for this email, a 6-digit reset code has been sent. It expires in 15 minutes.';
+
+      const user = await store.findUserByEmail(email);
+      if (!user) {
+        res.json({ ok: true, emailResetEnabled: true, message: neutralMsg });
+        return;
+      }
+
+      const code = crypto.randomInt(100000, 1000000).toString();
+      passwordResetCodes.set(email, {
+        codeHash: sha256(`${email}:${code}`),
+        expiresAt: now + 15 * 60_000,
+        attempts: 0,
+        lastRequestedAt: now,
+      });
+
+      const fromAddress = process.env.SMTP_FROM?.trim() || process.env.SMTP_USER?.trim();
+      await transporter.sendMail({
+        from: `"Featherstrike Badminton Academy" <${fromAddress}>`,
+        to: email,
+        subject: 'Featherstrike Password Reset Code',
+        text: `Hi ${user.name},\n\nYour Featherstrike Badminton Academy password reset code is: ${code}\n\nThis code expires in 15 minutes. If you did not request this, you can safely ignore this email.`,
+        html: `
+          <div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#051a36;color:#f8fafc;border-radius:16px;">
+            <h2 style="margin:0 0 8px;color:#d8ff3e;text-transform:uppercase;">Featherstrike Password Reset</h2>
+            <p style="font-size:14px;color:#cbd5e1;">Hi ${escapeHtml(user.name)}, use the 6-digit code below to reset your password:</p>
+            <div style="margin:20px 0;padding:16px;background:#030f22;border:1px solid #d8ff3e;border-radius:12px;text-align:center;font-size:28px;font-weight:800;letter-spacing:8px;color:#d8ff3e;font-family:monospace;">
+              ${code}
+            </div>
+            <p style="font-size:12px;color:#94a3b8;">This code expires in 15 minutes and can be used once. If you didn’t request it, ignore this email.</p>
+          </div>
+        `,
+      });
+
+      res.json({ ok: true, emailResetEnabled: true, message: neutralMsg });
+    })
+  );
+
+  app.post(
+    '/api/auth/reset-password',
+    asyncRoute(async (req, res) => {
+      sweepResetMaps();
+      const body = req.body ?? {};
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const code = typeof body.code === 'string' ? body.code.replace(/\D/g, '') : '';
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Enter a valid email address.' });
+        return;
+      }
+      if (!/^\d{6}$/.test(code)) {
+        res.status(400).json({ error: 'Enter the 6-digit reset code sent to your email.' });
+        return;
+      }
+      if (newPassword.length < 6 || newPassword.length > 100) {
+        res.status(400).json({ error: 'Create a new password with at least 6 characters.' });
+        return;
+      }
+
+      const entry = passwordResetCodes.get(email);
+      if (!entry || entry.expiresAt <= Date.now()) {
+        passwordResetCodes.delete(email);
+        res.status(400).json({ error: 'Reset code is invalid or expired. Request a new code.' });
+        return;
+      }
+
+      if (entry.attempts >= 5) {
+        passwordResetCodes.delete(email);
+        res.status(429).json({ error: 'Too many invalid attempts. Request a new reset code.' });
+        return;
+      }
+
+      const expectedHash = entry.codeHash;
+      const actualHash = sha256(`${email}:${code}`);
+      if (!safeEqualHex(actualHash, expectedHash)) {
+        entry.attempts += 1;
+        res.status(400).json({
+          error: `Incorrect reset code. ${Math.max(0, 5 - entry.attempts)} attempts remaining.`,
+        });
+        return;
+      }
+
+      const user = await store.findUserByEmail(email);
+      if (!user) {
+        passwordResetCodes.delete(email);
+        res.status(400).json({ error: 'Reset code is invalid or expired. Request a new code.' });
+        return;
+      }
+
+      const { salt, hash } = hashPassword(newPassword);
+      await store.updateUserPassword(user.userId, salt, hash, new Date().toISOString());
+      await store.deleteSessionsByUser(user.userId);
+      passwordResetCodes.delete(email);
+
+      res.json({
+        ok: true,
+        message: 'Password updated successfully. You can now sign in with your new password.',
+      });
+    })
+  );
+
+  app.post(
+    '/api/auth/reset-password-verify',
+    asyncRoute(async (req, res) => {
+      if (getTransporter()) {
+        res.status(403).json({
+          error: 'Email verification is active. Request a 6-digit reset code sent to your email.',
+        });
+        return;
+      }
+      sweepResetMaps();
+      const body = req.body ?? {};
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const phone = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '') : '';
+      const memberId = typeof body.memberId === 'string' ? body.memberId.trim().toUpperCase() : '';
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Enter your registered email address.' });
+        return;
+      }
+      if (!/^\d{10}$/.test(phone)) {
+        res.status(400).json({ error: 'Enter your registered 10-digit mobile number.' });
+        return;
+      }
+      if (!/^FS-[A-Z0-9]{6}$/.test(memberId)) {
+        res.status(400).json({ error: 'Enter your valid Academy Member ID (e.g. FS-AB12CD).' });
+        return;
+      }
+      if (newPassword.length < 6 || newPassword.length > 100) {
+        res.status(400).json({ error: 'Create a new password with at least 6 characters.' });
+        return;
+      }
+
+      const now = Date.now();
+      const limiterKey = email;
+      const attemptState = fallbackResetAttempts.get(limiterKey);
+      if (attemptState && attemptState.resetAt > now && attemptState.count >= 5) {
+        res.status(429).json({
+          error: 'Too many verification attempts. Please wait 15 minutes or contact the academy desk.',
+        });
+        return;
+      }
+
+      const user = await store.findUserByEmail(email);
+      const phoneMatch = Boolean(user && safeEqualHex(sha256(user.phone.replace(/\D/g, '')), sha256(phone)));
+      const memberMatch = Boolean(user && safeEqualHex(sha256(user.memberId.toUpperCase()), sha256(memberId)));
+
+      if (!user || !phoneMatch || !memberMatch) {
+        const nextCount = attemptState && attemptState.resetAt > now ? attemptState.count + 1 : 1;
+        fallbackResetAttempts.set(limiterKey, {
+          count: nextCount,
+          resetAt: attemptState && attemptState.resetAt > now ? attemptState.resetAt : now + 15 * 60_000,
+        });
+        res.status(401).json({
+          error: 'The email, mobile number, and Academy Member ID did not match an account.',
+        });
+        return;
+      }
+
+      const { salt, hash } = hashPassword(newPassword);
+      await store.updateUserPassword(user.userId, salt, hash, new Date().toISOString());
+      await store.deleteSessionsByUser(user.userId);
+      fallbackResetAttempts.delete(limiterKey);
+
+      res.json({
+        ok: true,
+        message: 'Password updated successfully. You can now sign in with your new password.',
+      });
+    })
+  );
+
   // --- Taken Court Slots (Non-PII) ---
   app.get(
     '/api/slots',

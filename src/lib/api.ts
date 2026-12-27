@@ -126,6 +126,42 @@ export const api = {
     }
   },
 
+  async getResetStatus(): Promise<{ emailResetEnabled: boolean }> {
+    return apiRequest<{ emailResetEnabled: boolean }>('/api/auth/reset-status');
+  },
+
+  async requestPasswordReset(
+    email: string
+  ): Promise<{ ok: boolean; emailResetEnabled: boolean; message: string }> {
+    return apiRequest('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async resetPasswordWithCode(payload: {
+    email: string;
+    code: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean; message: string }> {
+    return apiRequest('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async resetPasswordWithIdentity(payload: {
+    email: string;
+    phone: string;
+    memberId: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean; message: string }> {
+    return apiRequest('/api/auth/reset-password-verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   // --- Dedicated Admin Portal endpoints ---
   async getAdminStatus(): Promise<AdminAuthStatus> {
     return apiRequest<AdminAuthStatus>('/api/admin/auth/status', {}, true);

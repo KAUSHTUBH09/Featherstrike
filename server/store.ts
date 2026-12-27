@@ -155,9 +155,16 @@ export interface AcademyStore {
   findUserByEmail(email: string): Promise<StoredUser | null>;
   findUserById(userId: string): Promise<StoredUser | null>;
   createUser(user: StoredUser): Promise<void>;
+  updateUserPassword(
+    userId: string,
+    passwordSalt: string,
+    passwordHash: string,
+    updatedAt: string
+  ): Promise<void>;
   createSession(session: StoredSession): Promise<void>;
   findValidSession(tokenHash: string, nowIso: string): Promise<StoredSession | null>;
   deleteSession(tokenHash: string): Promise<void>;
+  deleteSessionsByUser(userId: string): Promise<void>;
   listSlots(date?: string): Promise<StoredSlot[]>;
   listBookingsByUser(userId: string): Promise<StoredBooking[]>;
   listAllBookings(): Promise<StoredBooking[]>;
@@ -310,6 +317,18 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
       if (error) throw new Error(error.message);
     },
 
+    async updateUserPassword(userId, passwordSalt, passwordHash, updatedAt) {
+      const { error } = await client
+        .from('users')
+        .update({
+          password_salt: passwordSalt,
+          password_hash: passwordHash,
+          updated_at: updatedAt,
+        })
+        .eq('user_id', userId);
+      if (error) throw new Error(error.message);
+    },
+
     async createSession(session) {
       // Opportunistically clean expired sessions
       await client.from('sessions').delete().lt('expires_at', session.createdAt);
@@ -341,6 +360,11 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
 
     async deleteSession(tokenHash) {
       const { error } = await client.from('sessions').delete().eq('token_hash', tokenHash);
+      if (error) throw new Error(error.message);
+    },
+
+    async deleteSessionsByUser(userId) {
+      const { error } = await client.from('sessions').delete().eq('user_id', userId);
       if (error) throw new Error(error.message);
     },
 
@@ -694,6 +718,15 @@ function createLocalStore(baseDir: string): AcademyStore {
       saveDb();
     },
 
+    async updateUserPassword(userId, passwordSalt, passwordHash, updatedAt) {
+      const user = state.users.find((u) => u.userId === userId);
+      if (!user) throw new Error('User not found.');
+      user.passwordSalt = passwordSalt;
+      user.passwordHash = passwordHash;
+      user.updatedAt = updatedAt;
+      saveDb();
+    },
+
     async createSession(session) {
       const nowMs = new Date(session.createdAt).getTime();
       state.sessions = state.sessions.filter((s) => new Date(s.expiresAt).getTime() > nowMs);
@@ -712,6 +745,11 @@ function createLocalStore(baseDir: string): AcademyStore {
 
     async deleteSession(tokenHash) {
       state.sessions = state.sessions.filter((s) => s.tokenHash !== tokenHash);
+      saveDb();
+    },
+
+    async deleteSessionsByUser(userId) {
+      state.sessions = state.sessions.filter((s) => s.userId !== userId);
       saveDb();
     },
 
