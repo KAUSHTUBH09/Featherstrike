@@ -21,7 +21,18 @@ import {
   runAssistantChat,
 } from './server/assistant';
 import { runAcademyLookup } from './server/lookup';
-import { validateUtrFormat } from './server/payments';
+import {
+  calculateServerBookingAmount,
+  createRazorpayOrder,
+  fetchAndVerifyRazorpayPayment,
+  getRazorpayConfig,
+  isStatePlusLevel,
+  isValidPlayingLevel,
+  requiresStatePlus,
+  validateUtrFormat,
+  verifyRazorpaySignature,
+  verifyRazorpayWebhookSignature,
+} from './server/payments';
 
 dotenv.config();
 
@@ -41,6 +52,41 @@ const ADMIN_REFERENCE_PHOTO_URL = '/assets/aistudio/Screenshot_2026-12-24_at_9.4
 const pendingFaceTokens = new Map<string, number>();
 const revokedAdminTokenHashes = new Set<string>();
 const fallbackSigningSecret = crypto.randomBytes(32).toString('hex');
+
+interface PendingGatewayOrder {
+  orderId: string;
+  orderRef: string;
+  userId: string;
+  amountPaise: number;
+  amount: number;
+  baseAmount: number;
+  discountPercent: number;
+  discountLabel?: string;
+  type: 'court' | 'personal' | 'membership';
+  title: string;
+  summary: string;
+  date?: string;
+  court?: number;
+  slotKeys: string[];
+  slotHours: number[];
+  category?: string;
+  preferredTime?: string;
+  associationId?: string;
+  level: string;
+  expiresAt: number;
+  consumed: boolean;
+}
+
+const pendingGatewayOrders = new Map<string, PendingGatewayOrder>();
+
+function sweepExpiredGatewayOrders() {
+  const now = Date.now();
+  for (const [id, entry] of pendingGatewayOrders.entries()) {
+    if (entry.expiresAt <= now || (entry.consumed && now - entry.expiresAt > 0)) {
+      pendingGatewayOrders.delete(id);
+    }
+  }
+}
 
 const store = createAcademyStore(__dirname);
 
@@ -357,7 +403,14 @@ function asyncRoute(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '512kb' }));
+  app.use(
+    express.json({
+      limit: '512kb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    })
+  );
 
   // Render health check endpoint
   app.get('/api/health', (_req, res) => {
@@ -365,10 +418,24 @@ async function startServer() {
   });
 
   app.get('/api/config-status', (_req, res) => {
+    const rzp = getRazorpayConfig();
     res.json({
       emailConfigured: Boolean(getTransporter()),
       adminEmail: ADMIN_APPROVAL_EMAIL,
       storage: store.mode,
+      gatewayEnabled: rzp.enabled,
+      gatewayName: 'Razorpay',
+    });
+  });
+
+  app.get('/api/payments/config', (_req, res) => {
+    const rzp = getRazorpayConfig();
+    res.json({
+      razorpayEnabled: rzp.enabled,
+      keyId: rzp.enabled ? rzp.keyId : undefined,
+      gatewayName: 'Razorpay',
+      webhookConfigured: Boolean(rzp.webhookSecret),
+      manualUtrEnabled: false,
     });
   });
 
@@ -1009,6 +1076,331 @@ async function startServer() {
   );
 
   app.post(
+    '/api/payments/razorpay/order',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in first.' });
+        return;
+      }
+
+      const rzp = getRazorpayConfig();
+      if (!rzp.enabled) {
+        res.status(503).json({
+          error:
+            'Razorpay gateway is not activated yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server environment variables to enable live verified online payments.',
+        });
+        return;
+      }
+
+      sweepExpiredGatewayOrders();
+      const body = req.body ?? {};
+      const type = body.type;
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
+      const date = typeof body.date === 'string' ? body.date.trim() : undefined;
+      const court = typeof body.court === 'number' ? body.court : undefined;
+      const slotKeys: string[] = Array.isArray(body.slotKeys)
+        ? body.slotKeys.filter((k: unknown) => typeof k === 'string')
+        : [];
+      const slotHours: number[] = Array.isArray(body.slotHours)
+        ? body.slotHours.filter((h: unknown) => typeof h === 'number')
+        : [];
+      const category = typeof body.category === 'string' ? body.category.trim() : undefined;
+      const preferredTime =
+        typeof body.preferredTime === 'string' ? body.preferredTime.trim() : undefined;
+      const associationIdRaw =
+        typeof body.associationId === 'string' ? body.associationId.trim().slice(0, 40) : '';
+      const associationId = associationIdRaw || undefined;
+      const level = typeof body.level === 'string' ? body.level.trim() : '';
+
+      if (!['court', 'personal', 'membership'].includes(type)) {
+        res.status(400).json({ error: 'Invalid booking type.' });
+        return;
+      }
+      if (!title || title.length > 120 || !summary || summary.length > 600) {
+        res.status(400).json({ error: 'Invalid booking details.' });
+        return;
+      }
+      if (!level || !isValidPlayingLevel(level)) {
+        res.status(400).json({ error: 'Please select your playing level before proceeding to payment.' });
+        return;
+      }
+      if (requiresStatePlus(type, title) && !isStatePlusLevel(level)) {
+        res.status(400).json({
+          error: 'This programme requires State, National, or International level play.',
+        });
+        return;
+      }
+
+      const price = calculateServerBookingAmount({
+        type,
+        title,
+        summary,
+        date,
+        court,
+        slotKeys,
+        slotHours,
+        category,
+      });
+      if (!price.valid || price.amount <= 0) {
+        res.status(400).json({ error: price.error || 'Could not calculate booking amount.' });
+        return;
+      }
+
+      if (type === 'court' && date) {
+        const existingSlots = await store.listSlots(date);
+        const takenSet = new Set(existingSlots.map((s) => s.slotKey));
+        if (slotKeys.some((k) => takenSet.has(k))) {
+          res.status(409).json({
+            error: 'One of the selected court slots is already booked. Please choose another slot.',
+          });
+          return;
+        }
+      }
+
+      const orderRef = `FS${Date.now().toString().slice(-8)}${crypto.randomInt(100, 999)}`;
+      const amountPaise = price.amount * 100;
+      const order = await createRazorpayOrder({
+        keyId: rzp.keyId,
+        keySecret: rzp.keySecret,
+        amountPaise,
+        receipt: orderRef,
+        notes: {
+          memberId: user.memberId,
+          bookingTitle: title.slice(0, 60),
+          level,
+          ...(associationId ? { baiId: associationId } : {}),
+        },
+      });
+
+      pendingGatewayOrders.set(order.id, {
+        orderId: order.id,
+        orderRef,
+        userId: user.userId,
+        amountPaise,
+        amount: price.amount,
+        baseAmount: price.baseAmount,
+        discountPercent: price.discountPercent,
+        discountLabel: price.discountLabel,
+        type,
+        title,
+        summary,
+        date,
+        court,
+        slotKeys,
+        slotHours,
+        category,
+        preferredTime,
+        associationId,
+        level,
+        expiresAt: Date.now() + 1000 * 60 * 15,
+        consumed: false,
+      });
+
+      res.json({
+        orderId: order.id,
+        orderRef,
+        amount: amountPaise,
+        currency: 'INR',
+        keyId: rzp.keyId,
+        amountINR: price.amount,
+        baseAmount: price.baseAmount,
+        discountPercent: price.discountPercent,
+        discountLabel: price.discountLabel,
+      });
+    })
+  );
+
+  app.post(
+    '/api/payments/razorpay/verify',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in first.' });
+        return;
+      }
+
+      const rzp = getRazorpayConfig();
+      if (!rzp.enabled) {
+        res.status(503).json({ error: 'Payment gateway is not configured.' });
+        return;
+      }
+
+      const body = req.body ?? {};
+      const razorpayOrderId =
+        typeof body.razorpayOrderId === 'string' ? body.razorpayOrderId.trim() : '';
+      const razorpayPaymentId =
+        typeof body.razorpayPaymentId === 'string' ? body.razorpayPaymentId.trim() : '';
+      const razorpaySignature =
+        typeof body.razorpaySignature === 'string' ? body.razorpaySignature.trim() : '';
+
+      if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+        res.status(400).json({ error: 'Missing gateway verification details.' });
+        return;
+      }
+
+      const intent = pendingGatewayOrders.get(razorpayOrderId);
+      if (!intent || intent.userId !== user.userId) {
+        res.status(404).json({ error: 'Payment order not found or does not belong to this account.' });
+        return;
+      }
+      if (intent.consumed) {
+        res.status(409).json({ error: 'This payment order has already been processed.' });
+        return;
+      }
+      if (intent.expiresAt <= Date.now()) {
+        pendingGatewayOrders.delete(razorpayOrderId);
+        res.status(410).json({ error: 'Payment session expired. Please start checkout again.' });
+        return;
+      }
+
+      // 1. Cryptographic HMAC-SHA256 signature verification
+      const sigOk = verifyRazorpaySignature(
+        razorpayOrderId,
+        razorpayPaymentId,
+        razorpaySignature,
+        rzp.keySecret
+      );
+      if (!sigOk) {
+        res.status(400).json({ error: 'Payment signature verification failed. Booking rejected.' });
+        return;
+      }
+
+      // 2. Direct server-to-Razorpay API confirmation (prevents forged payments/amounts)
+      const apiCheck = await fetchAndVerifyRazorpayPayment({
+        keyId: rzp.keyId,
+        keySecret: rzp.keySecret,
+        paymentId: razorpayPaymentId,
+        expectedOrderId: razorpayOrderId,
+        expectedAmountPaise: intent.amountPaise,
+      });
+      if (!apiCheck.verified) {
+        res.status(400).json({ error: apiCheck.reason || 'Bank did not confirm this payment.' });
+        return;
+      }
+
+      // 3. Prevent duplicate replay of the same payment ID
+      const existingBookings = await store.listAllBookings();
+      const alreadyUsed = existingBookings.some(
+        (b) => b.utr && b.utr.trim().toLowerCase() === razorpayPaymentId.toLowerCase()
+      );
+      if (alreadyUsed) {
+        res.status(409).json({ error: 'This payment ID has already been recorded.' });
+        return;
+      }
+
+      intent.consumed = true;
+      const nowIso = new Date().toISOString();
+      const bookingId = `BK${Date.now()}${crypto.randomInt(100, 999)}`;
+      const receiptNumber = generateReceiptNumber();
+      const approvalToken = crypto.randomBytes(20).toString('hex');
+
+      const booking: StoredBooking = {
+        id: bookingId,
+        userId: user.userId,
+        userName: user.name,
+        userEmail: user.email,
+        userPhone: user.phone,
+        memberId: user.memberId,
+        userPhotoDataUrl: user.photoDataUrl,
+        type: intent.type,
+        title: intent.title,
+        summary: intent.summary,
+        date: intent.date,
+        court: intent.court,
+        slotKeys: intent.slotKeys,
+        slotHours: intent.slotHours,
+        category: intent.category,
+        preferredTime: intent.preferredTime,
+        amount: intent.amount,
+        baseAmount: intent.baseAmount,
+        discountPercent: intent.discountPercent,
+        discountLabel: intent.discountLabel,
+        paymentMethod: 'UPI',
+        utr: razorpayPaymentId,
+        associationId: intent.associationId,
+        level: intent.level,
+        status: 'approved',
+        receiptNumber,
+        approvedBy: 'Razorpay Verified Gateway',
+        approvedAt: nowIso,
+        adminNote: `Verified automatically via Razorpay (${apiCheck.method || 'upi'})`,
+        approvalToken,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const slots: StoredSlot[] =
+        intent.type === 'court' && intent.date && intent.court
+          ? intent.slotKeys.map((slotKey, idx) => ({
+              slotKey,
+              date: intent.date!,
+              court: intent.court!,
+              hour: intent.slotHours[idx] ?? 8,
+              bookingId,
+              userId: user.userId,
+              status: 'approved',
+              createdAt: nowIso,
+            }))
+          : [];
+
+      try {
+        await store.createBookingWithSlots(booking, slots);
+      } catch (err) {
+        intent.consumed = false;
+        if (isSlotConflictError(err)) {
+          res.status(409).json({
+            error:
+              'Payment received, but the court slot was taken seconds earlier. Contact the academy with Payment ID ' +
+              razorpayPaymentId +
+              ' for an immediate refund or reschedule.',
+          });
+          return;
+        }
+        throw err;
+      }
+
+      pendingGatewayOrders.delete(razorpayOrderId);
+
+      // Optional email notification to admin
+      const transporter = getTransporter();
+      if (transporter) {
+        try {
+          const fromAddress = process.env.SMTP_FROM?.trim() || process.env.SMTP_USER?.trim();
+          await transporter.sendMail({
+            from: fromAddress,
+            to: ADMIN_APPROVAL_EMAIL,
+            subject: `[PAID & VERIFIED] ${booking.title} — ₹${booking.amount} (${receiptNumber})`,
+            text: `Verified Razorpay payment received.\nReceipt: ${receiptNumber}\nPayment ID: ${razorpayPaymentId}\nMember: ${user.name} (${user.memberId})\nLevel: ${intent.level}\nBAI ID: ${intent.associationId || 'Not provided'}\nAmount: ₹${booking.amount}\nSummary: ${booking.summary}`,
+          });
+        } catch (err) {
+          console.error('Failed to send verified payment email:', err);
+        }
+      }
+
+      res.status(201).json({
+        booking: sanitizeBookingForUser(booking, false),
+      });
+    })
+  );
+
+  app.post('/api/payments/razorpay/webhook', (req, res) => {
+    const rzp = getRazorpayConfig();
+    if (!rzp.webhookSecret) {
+      res.status(503).json({ error: 'Webhook secret not configured.' });
+      return;
+    }
+    const sig = String(req.headers['x-razorpay-signature'] || '');
+    const rawBody = (req as express.Request & { rawBody?: string }).rawBody || '';
+    if (!verifyRazorpayWebhookSignature(rawBody, sig, rzp.webhookSecret)) {
+      res.status(401).json({ error: 'Invalid webhook signature.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post(
     '/api/bookings',
     asyncRoute(async (req, res) => {
       const user = await getAuthenticatedUser(req);
@@ -1032,16 +1424,11 @@ async function startServer() {
       const category = typeof body.category === 'string' ? body.category.trim() : undefined;
       const preferredTime =
         typeof body.preferredTime === 'string' ? body.preferredTime.trim() : undefined;
-      const amount = Number(body.amount);
-      const baseAmount = Number(body.baseAmount);
-      const discountPercent = Number(body.discountPercent || 0);
-      const discountLabel =
-        typeof body.discountLabel === 'string' ? body.discountLabel.trim() : undefined;
       const paymentMethod = body.paymentMethod === 'Cash' ? 'Cash' : 'UPI';
-      const utr = typeof body.utr === 'string' ? body.utr.replace(/\D/g, '') : '';
-      const associationId =
-        typeof body.associationId === 'string' ? body.associationId.trim() : undefined;
-      const level = typeof body.level === 'string' ? body.level.trim() : undefined;
+      const associationIdRaw =
+        typeof body.associationId === 'string' ? body.associationId.trim().slice(0, 40) : '';
+      const associationId = associationIdRaw || undefined;
+      const level = typeof body.level === 'string' ? body.level.trim() : '';
 
       if (!['court', 'personal', 'membership'].includes(type)) {
         res.status(400).json({ error: 'Invalid booking type.' });
@@ -1051,49 +1438,39 @@ async function startServer() {
         res.status(400).json({ error: 'Invalid booking details.' });
         return;
       }
-      if (!Number.isFinite(amount) || amount < 0 || amount > 100000) {
-        res.status(400).json({ error: 'Invalid booking amount.' });
+      if (!level || !isValidPlayingLevel(level)) {
+        res.status(400).json({ error: 'Please select your playing level before confirming.' });
         return;
       }
-      if (paymentMethod === 'UPI') {
-        const utrCheck = validateUtrFormat(utr);
-        if (!utrCheck.valid) {
-          res.status(400).json({
-            error: utrCheck.reason || 'Enter the exact 12-digit UTR number from your payment app.',
-          });
-          return;
-        }
-        const existingBookings = await store.listAllBookings();
-        const duplicate = existingBookings.find(
-          (b) =>
-            b.paymentMethod === 'UPI' &&
-            b.status !== 'rejected' &&
-            b.utr &&
-            b.utr.replace(/\D/g, '') === utrCheck.normalized
-        );
-        if (duplicate) {
-          res.status(409).json({
-            error:
-              'This UTR / Transaction ID has already been used for another booking. Please enter the unique 12-digit UTR from your latest payment.',
-          });
-          return;
-        }
-      }
-      if (
-        (type === 'personal' || (type === 'membership' && (associationId || level))) &&
-        associationId &&
-        level &&
-        !['State', 'National', 'International'].includes(level)
-      ) {
-        res.status(400).json({ error: 'This programme requires State level or higher.' });
+      if (requiresStatePlus(type, title) && !isStatePlusLevel(level)) {
+        res.status(400).json({
+          error: 'This programme requires State, National, or International level play.',
+        });
         return;
       }
 
-      if (type === 'court') {
-        if (!date || !court || court < 1 || court > 6 || !slotKeys.length) {
-          res.status(400).json({ error: 'Select a valid court, date, and time slot.' });
-          return;
-        }
+      // Strictly block manual typed UTR / unverified online payments to prevent fake bookings
+      if (paymentMethod === 'UPI') {
+        res.status(403).json({
+          error:
+            'Manual UTR entry is disabled to prevent fake payments. Complete online payment through the verified Razorpay gateway, or choose Cash on Arrival.',
+        });
+        return;
+      }
+
+      const price = calculateServerBookingAmount({
+        type,
+        title,
+        summary,
+        date,
+        court,
+        slotKeys,
+        slotHours,
+        category,
+      });
+      if (!price.valid || price.amount <= 0) {
+        res.status(400).json({ error: price.error || 'Invalid booking details.' });
+        return;
       }
 
       const nowIso = new Date().toISOString();
@@ -1117,12 +1494,12 @@ async function startServer() {
         slotHours,
         category,
         preferredTime,
-        amount: Math.round(amount),
-        baseAmount: Math.round(Number.isFinite(baseAmount) ? baseAmount : amount),
-        discountPercent: Number.isFinite(discountPercent) ? discountPercent : 0,
-        discountLabel,
-        paymentMethod,
-        utr: paymentMethod === 'UPI' ? utr : undefined,
+        amount: price.amount,
+        baseAmount: price.baseAmount,
+        discountPercent: price.discountPercent,
+        discountLabel: price.discountLabel,
+        paymentMethod: 'Cash',
+        utr: undefined,
         associationId,
         level,
         status: 'pending',

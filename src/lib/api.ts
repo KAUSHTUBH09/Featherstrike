@@ -225,6 +225,47 @@ export const api = {
     return apiRequest<{ slots: TakenSlotRecord[] }>(`/api/slots?date=${encodeURIComponent(date)}`);
   },
 
+  async getPaymentConfig(): Promise<{
+    razorpayEnabled: boolean;
+    keyId?: string;
+    gatewayName: string;
+    webhookConfigured: boolean;
+    manualUtrEnabled: boolean;
+  }> {
+    return apiRequest('/api/payments/config');
+  },
+
+  async createRazorpayOrder(payload: PendingJob & {
+    associationId?: string;
+    level: string;
+  }): Promise<{
+    orderId: string;
+    orderRef: string;
+    amount: number;
+    currency: string;
+    keyId: string;
+    amountINR: number;
+    baseAmount: number;
+    discountPercent: number;
+    discountLabel?: string;
+  }> {
+    return apiRequest('/api/payments/razorpay/order', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async verifyRazorpayPayment(payload: {
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+  }): Promise<{ booking: BookingRecord }> {
+    return apiRequest('/api/payments/razorpay/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async checkUtr(utr: string): Promise<{ valid: boolean; duplicate: boolean; reason?: string }> {
     return apiRequest(`/api/payments/check-utr?utr=${encodeURIComponent(utr)}`);
   },
@@ -233,7 +274,7 @@ export const api = {
     paymentMethod: 'UPI' | 'Cash';
     utr?: string;
     associationId?: string;
-    level?: string;
+    level: string;
   }): Promise<{ booking: BookingRecord; emailResult: EmailDispatchResult }> {
     return apiRequest('/api/bookings', {
       method: 'POST',

@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { Download, Printer, Search } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Download, Printer, Search, ShieldAlert, ShieldCheck, Lock } from 'lucide-react';
+import { api } from '../../lib/api';
 import { BookingRecord } from '../../lib/types';
 import { formatTimestamp } from '../../lib/constants';
 import { downloadCSV, formatINR } from './adminUtils';
@@ -12,6 +13,31 @@ interface AdminPaymentsTabProps {
 export function AdminPaymentsTab({ bookings, onViewReceipt }: AdminPaymentsTabProps) {
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState<'all' | 'UPI' | 'Cash'>('all');
+  const [gatewayStatus, setGatewayStatus] = useState<{
+    loaded: boolean;
+    razorpayEnabled: boolean;
+    webhookConfigured: boolean;
+  }>({ loaded: false, razorpayEnabled: false, webhookConfigured: false });
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getPaymentConfig()
+      .then((cfg) => {
+        if (!active) return;
+        setGatewayStatus({
+          loaded: true,
+          razorpayEnabled: cfg.razorpayEnabled,
+          webhookConfigured: cfg.webhookConfigured,
+        });
+      })
+      .catch(() => {
+        if (active) setGatewayStatus((s) => ({ ...s, loaded: true }));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -61,6 +87,40 @@ export function AdminPaymentsTab({ bookings, onViewReceipt }: AdminPaymentsTabPr
 
   return (
     <div className="space-y-4">
+      {gatewayStatus.loaded && (
+        <div
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-4 ${
+            gatewayStatus.razorpayEnabled
+              ? 'border-emerald-200 bg-emerald-50/80 text-emerald-950'
+              : 'border-amber-200 bg-amber-50/80 text-amber-950'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {gatewayStatus.razorpayEnabled ? (
+              <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <ShieldAlert className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+            )}
+            <div className="text-xs">
+              <p className="font-bold">
+                {gatewayStatus.razorpayEnabled
+                  ? 'Razorpay Live Payment Gateway Active'
+                  : 'Razorpay Gateway Awaiting API Keys — Manual UTR Blocked'}
+              </p>
+              <p className="mt-0.5 opacity-90">
+                {gatewayStatus.razorpayEnabled
+                  ? 'Online UPI/QR/Card payments are verified directly with Razorpay API & HMAC signature before bookings are created.'
+                  : 'Fake 12-digit UTR entries are permanently blocked. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Render Environment Variables to enable automatic live bank-verified payments.'}
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-lg bg-white/80 border border-current/15 px-2.5 py-1 text-[11px] font-semibold shrink-0 self-start sm:self-center">
+            <Lock className="h-3 w-3" />
+            Manual UTR: Disabled
+          </span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
           <p className="text-xs font-medium text-emerald-800">Collected (Approved)</p>

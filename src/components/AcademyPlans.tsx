@@ -17,7 +17,7 @@ export function AcademyPlans({ onStartPayment }: AcademyPlansProps) {
             Join the academy
           </h2>
           <div className="rounded-2xl border border-white/15 bg-[#06284a]/94 px-5 py-3.5 text-sm text-white shadow-xl">
-            <strong className="text-academy-lime">Eligibility:</strong> Advanced and Professional need a badminton association ID and at least state-level play. Beginner and Intermediate are open to all.
+            <strong className="text-academy-lime">Eligibility:</strong> Playing level is required before checkout (State, National, or International for Advanced &amp; Professional). Badminton India (BAI) ID is optional.
           </div>
         </div>
 
