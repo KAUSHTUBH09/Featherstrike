@@ -23,7 +23,7 @@
   body {
     font-family: var(--font-sans);
     color: var(--color-academy-navy);
-    background: linear-gradient(180deg, #9fd8ff 0%, #bfe6ff 28%, #eaf6ff 100%) fixed #bfe6ff;
+    background-color: #f4f7fb;
     -webkit-font-smoothing: antialiased;
   }
 
