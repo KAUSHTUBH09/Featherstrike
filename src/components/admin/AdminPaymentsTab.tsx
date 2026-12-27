@@ -17,7 +17,15 @@ export function AdminPaymentsTab({ bookings, onViewReceipt }: AdminPaymentsTabPr
     loaded: boolean;
     razorpayEnabled: boolean;
     webhookConfigured: boolean;
-  }>({ loaded: false, razorpayEnabled: false, webhookConfigured: false });
+    screenshotVerifyEnabled: boolean;
+    expectedUpiId: string;
+  }>({
+    loaded: false,
+    razorpayEnabled: false,
+    webhookConfigured: false,
+    screenshotVerifyEnabled: false,
+    expectedUpiId: '7878007433.wallet@phonepe',
+  });
 
   useEffect(() => {
     let active = true;
@@ -29,6 +37,8 @@ export function AdminPaymentsTab({ bookings, onViewReceipt }: AdminPaymentsTabPr
           loaded: true,
           razorpayEnabled: cfg.razorpayEnabled,
           webhookConfigured: cfg.webhookConfigured,
+          screenshotVerifyEnabled: cfg.screenshotVerifyEnabled,
+          expectedUpiId: cfg.expectedUpiId || '7878007433.wallet@phonepe',
         });
       })
       .catch(() => {
@@ -90,13 +100,13 @@ export function AdminPaymentsTab({ bookings, onViewReceipt }: AdminPaymentsTabPr
       {gatewayStatus.loaded && (
         <div
           className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-4 ${
-            gatewayStatus.razorpayEnabled
+            gatewayStatus.razorpayEnabled || gatewayStatus.screenshotVerifyEnabled
               ? 'border-emerald-200 bg-emerald-50/80 text-emerald-950'
               : 'border-amber-200 bg-amber-50/80 text-amber-950'
           }`}
         >
           <div className="flex items-start gap-2.5">
-            {gatewayStatus.razorpayEnabled ? (
+            {gatewayStatus.razorpayEnabled || gatewayStatus.screenshotVerifyEnabled ? (
               <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
             ) : (
               <ShieldAlert className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
@@ -105,12 +115,14 @@ export function AdminPaymentsTab({ bookings, onViewReceipt }: AdminPaymentsTabPr
               <p className="font-bold">
                 {gatewayStatus.razorpayEnabled
                   ? 'Razorpay Live Payment Gateway Active'
-                  : 'Razorpay Gateway Awaiting API Keys — Manual UTR Blocked'}
+                  : gatewayStatus.screenshotVerifyEnabled
+                  ? 'UPI Screenshot Proof Verification Active'
+                  : 'Receipt Verifier Needs Configuration — Manual UTR Blocked'}
               </p>
               <p className="mt-0.5 opacity-90">
                 {gatewayStatus.razorpayEnabled
-                  ? 'Online UPI/QR/Card payments are verified directly with Razorpay API & HMAC signature before bookings are created.'
-                  : 'Fake 12-digit UTR entries are permanently blocked. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Render Environment Variables to enable automatic live bank-verified payments.'}
+                  ? 'Online payments are verified directly with Razorpay API & HMAC signature before bookings are created.'
+                  : `Every UPI booking must attach a unique, untampered payment receipt screenshot showing Successful status, exact amount, and UPI ID ${gatewayStatus.expectedUpiId}.`}
               </p>
             </div>
           </div>

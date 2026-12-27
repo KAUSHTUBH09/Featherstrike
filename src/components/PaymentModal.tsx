@@ -1,4 +1,4 @@
-import { useEffect, useState, FormEvent } from 'react';
+import { useEffect, useRef, useState, FormEvent, ChangeEvent } from 'react';
 import {
   X,
   Mail,
@@ -15,9 +15,12 @@ import {
   CreditCard,
   Banknote,
   QrCode,
-  ShieldAlert,
   UserCheck,
   Award,
+  Upload,
+  Smartphone,
+  ScanSearch,
+  XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { ACADEMY_CONFIG } from '../lib/constants';
@@ -29,6 +32,7 @@ import {
   UserProfile,
 } from '../lib/types';
 import { loadRazorpayCheckout } from '../lib/razorpay';
+import { compressReceiptImage } from '../lib/receiptImage';
 import { ReceiptView } from './ReceiptView';
 
 interface PaymentModalProps {
@@ -41,6 +45,7 @@ interface PaymentModalProps {
 }
 
 const SESSION_SECONDS = 600; // 10-minute checkout timer
+const UPI_APPS = ['PhonePe', 'Google Pay', 'Paytm', 'BHIM / Other'] as const;
 const PLAYING_LEVELS = [
   'Beginner / Recreational',
   'District',
@@ -50,6 +55,13 @@ const PLAYING_LEVELS = [
 ] as const;
 
 const STATE_PLUS_LEVELS = new Set(['State', 'National', 'International']);
+
+interface ReceiptCheck {
+  key: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
 
 function makeOrderRef(): string {
   const rand = Math.floor(100000 + Math.random() * 899999);
@@ -64,17 +76,41 @@ export function PaymentModal({
   onOpenAdminApproval,
   isAdmin,
 }: PaymentModalProps) {
-  // Strictly Step 1 (Player Details) -> Step 2 (Payment Overview / Gateway)
+  // Strictly Step 1 (Player Details) -> Step 2 (Payment QR & Receipt Proof)
   const [step, setStep] = useState<1 | 2>(1);
   const [associationId, setAssociationId] = useState('');
   const [level, setLevel] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('UPI');
+  const [upiApp, setUpiApp] = useState<(typeof UPI_APPS)[number]>('PhonePe');
 
   const [gateway, setGateway] = useState<{
     loading: boolean;
     razorpayEnabled: boolean;
-    webhookConfigured: boolean;
-  }>({ loading: true, razorpayEnabled: false, webhookConfigured: false });
+    screenshotVerifyEnabled: boolean;
+    expectedUpiId: string;
+  }>({
+    loading: true,
+    razorpayEnabled: false,
+    screenshotVerifyEnabled: true,
+    expectedUpiId: ACADEMY_CONFIG.upiVpa,
+  });
+
+  // Receipt screenshot upload & AI verification state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | null>(null);
+  const [screenshotName, setScreenshotName] = useState('');
+  const [verifyingReceipt, setVerifyingReceipt] = useState(false);
+  const [receiptToken, setReceiptToken] = useState<string | null>(null);
+  const [receiptChecks, setReceiptChecks] = useState<ReceiptCheck[]>([]);
+  const [receiptVerified, setReceiptVerified] = useState(false);
+  const [extractedInfo, setExtractedInfo] = useState<{
+    appDetected: string | null;
+    amountFound: number | null;
+    upiIdFound: string | null;
+    utrFound: string | null;
+    dateTimeFound: string | null;
+    status: string;
+  } | null>(null);
 
   const [orderRef, setOrderRef] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(SESSION_SECONDS);
@@ -90,6 +126,14 @@ export function PaymentModal({
     setAssociationId('');
     setLevel('');
     setMethod('UPI');
+    setUpiApp('PhonePe');
+    setScreenshotDataUrl(null);
+    setScreenshotName('');
+    setVerifyingReceipt(false);
+    setReceiptToken(null);
+    setReceiptChecks([]);
+    setReceiptVerified(false);
+    setExtractedInfo(null);
     setOrderRef(makeOrderRef());
     setSecondsLeft(SESSION_SECONDS);
     setError('');
@@ -109,12 +153,18 @@ export function PaymentModal({
         setGateway({
           loading: false,
           razorpayEnabled: cfg.razorpayEnabled,
-          webhookConfigured: cfg.webhookConfigured,
+          screenshotVerifyEnabled: cfg.screenshotVerifyEnabled,
+          expectedUpiId: cfg.expectedUpiId || ACADEMY_CONFIG.upiVpa,
         });
       })
       .catch(() => {
         if (!active) return;
-        setGateway({ loading: false, razorpayEnabled: false, webhookConfigured: false });
+        setGateway({
+          loading: false,
+          razorpayEnabled: false,
+          screenshotVerifyEnabled: true,
+          expectedUpiId: ACADEMY_CONFIG.upiVpa,
+        });
       });
     return () => {
       active = false;
@@ -130,7 +180,7 @@ export function PaymentModal({
     return () => window.clearInterval(timer);
   }, [job, liveBooking, secondsLeft]);
 
-  // Live poll after submitting a Cash reservation
+  // Live poll after submitting booking for final admin confirmation
   useEffect(() => {
     if (!liveBooking || liveBooking.status !== 'pending') return;
     let active = true;
@@ -164,6 +214,13 @@ export function PaymentModal({
   const levelSelected = Boolean(level);
   const levelEligible = !requiresHighLevel || !level || STATE_PLUS_LEVELS.has(level);
   const discountAmount = Math.max(0, job.baseAmount - job.amount);
+  const targetUpiId = gateway.expectedUpiId || ACADEMY_CONFIG.upiVpa;
+
+  const upiHref = `upi://pay?pa=${encodeURIComponent(targetUpiId)}&pn=${encodeURIComponent(
+    'Featherstrike Academy'
+  )}&am=${job.amount}&cu=INR&tr=${encodeURIComponent(orderRef)}&tn=${encodeURIComponent(
+    `Featherstrike ${orderRef}`
+  )}`;
 
   const copyValue = async (key: typeof copiedKey, value: string) => {
     try {
@@ -185,7 +242,7 @@ export function PaymentModal({
     e.preventDefault();
     setError('');
     if (!level) {
-      setError('Please select your playing level (required) before viewing payment options.');
+      setError('Please select your playing level (required) before viewing payment QR.');
       return;
     }
     if (requiresHighLevel && !STATE_PLUS_LEVELS.has(level)) {
@@ -195,6 +252,101 @@ export function PaymentModal({
       return;
     }
     setStep(2);
+  };
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setReceiptToken(null);
+    setReceiptVerified(false);
+    setReceiptChecks([]);
+    setExtractedInfo(null);
+    try {
+      const compressed = await compressReceiptImage(file);
+      setScreenshotDataUrl(compressed);
+      setScreenshotName(file.name);
+    } catch (err) {
+      setScreenshotDataUrl(null);
+      setScreenshotName('');
+      setError(err instanceof Error ? err.message : 'Could not load screenshot.');
+    }
+  };
+
+  const handleVerifyScreenshot = async () => {
+    if (!screenshotDataUrl) {
+      setError('Upload your UPI payment receipt screenshot first.');
+      return;
+    }
+    setError('');
+    setVerifyingReceipt(true);
+    setReceiptToken(null);
+    setReceiptVerified(false);
+    setReceiptChecks([]);
+    setExtractedInfo(null);
+
+    try {
+      const res = await api.verifyReceiptScreenshot({
+        ...job,
+        level,
+        associationId: associationId.trim() || undefined,
+        screenshotDataUrl,
+      });
+      setReceiptChecks(res.checks || []);
+      setExtractedInfo(res.extracted || null);
+      if (res.verified && res.receiptToken) {
+        setReceiptVerified(true);
+        setReceiptToken(res.receiptToken);
+      } else {
+        setReceiptVerified(false);
+        setReceiptToken(null);
+        setError(
+          res.error ||
+            `Verification failed. Make sure the receipt clearly shows Successful status, ₹${job.amount}, and UPI ID ${targetUpiId}.`
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not verify the screenshot right now. Please try again.'
+      );
+    } finally {
+      setVerifyingReceipt(false);
+    }
+  };
+
+  const handleSubmitVerifiedUpi = async () => {
+    setError('');
+    if (sessionExpired) {
+      setError('Session expired. Refresh the timer and verify your receipt again.');
+      return;
+    }
+    if (!receiptVerified || !receiptToken) {
+      setError('Verify your payment receipt screenshot first before submitting your booking.');
+      return;
+    }
+    setSubmitting(true);
+    setVerifyingText('Submitting verified receipt for confirmation...');
+    try {
+      const res = await api.createBooking({
+        ...job,
+        paymentMethod: 'UPI',
+        receiptToken,
+        associationId: associationId.trim() || undefined,
+        level,
+      });
+      setLiveBooking(res.booking);
+      setEmailResult(res.emailResult);
+      onBookingChanged?.();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not submit your booking. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+      setVerifyingText('');
+    }
   };
 
   const handleRazorpayPay = async () => {
@@ -242,7 +394,7 @@ export function PaymentModal({
           ondismiss: () => {
             setSubmitting(false);
             setVerifyingText('');
-            setError('Payment window was closed before completing payment. No booking was created.');
+            setError('Payment window closed before completing payment. No booking was created.');
           },
         },
         handler: async (response) => {
@@ -259,7 +411,7 @@ export function PaymentModal({
             setError(
               verifyErr instanceof Error
                 ? verifyErr.message
-                : 'Payment verification failed. Please contact the academy with your payment ID.'
+                : 'Payment verification failed. Contact the academy with your payment ID.'
             );
           } finally {
             setSubmitting(false);
@@ -322,7 +474,9 @@ export function PaymentModal({
             <div className="flex items-center justify-between bg-[#041b33] px-6 py-4 text-white">
               <div>
                 <p className="font-display text-2xl font-extrabold italic uppercase text-academy-lime leading-none">
-                  Cash Reservation Pending
+                  {liveBooking.paymentMethod === 'UPI'
+                    ? 'Verified Receipt Submitted'
+                    : 'Cash Reservation Pending'}
                 </p>
                 <p className="text-xs text-sky-200 mt-1">
                   Booking Ref: <span className="font-mono font-semibold">{liveBooking.id}</span>
@@ -342,11 +496,15 @@ export function PaymentModal({
               <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-2.5">
                   <CheckCircle2 className="mx-auto h-4 w-4 text-emerald-600 mb-1" />
-                  <p className="font-bold text-emerald-900">1. Reserved</p>
+                  <p className="font-bold text-emerald-900">
+                    {liveBooking.paymentMethod === 'UPI' ? '1. Receipt Verified' : '1. Reserved'}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5">
-                  <Banknote className="mx-auto h-4 w-4 text-amber-600 mb-1" />
-                  <p className="font-bold text-amber-900">2. Pay at Counter</p>
+                  <Clock className="mx-auto h-4 w-4 text-amber-600 mb-1" />
+                  <p className="font-bold text-amber-900">
+                    {liveBooking.paymentMethod === 'UPI' ? '2. Admin Confirm' : '2. Pay Cash'}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
                   <ShieldCheck className="mx-auto h-4 w-4 text-slate-400 mb-1" />
@@ -356,11 +514,27 @@ export function PaymentModal({
 
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs space-y-2">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Cash Due at Arrival</span>
+                  <span className="text-slate-500">Amount</span>
                   <span className="font-mono font-bold text-academy-navy tabular-nums">
                     ₹{liveBooking.amount.toLocaleString('en-IN')}
                   </span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Payment Method</span>
+                  <span className="font-semibold text-academy-navy">
+                    {liveBooking.paymentMethod === 'UPI'
+                      ? 'UPI (AI-Verified Receipt Attached)'
+                      : 'Cash on Arrival'}
+                  </span>
+                </div>
+                {liveBooking.utr && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Extracted Ref / UTR</span>
+                    <span className="font-mono font-semibold text-academy-blue">
+                      {liveBooking.utr}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500">Playing Level</span>
                   <span className="font-semibold text-academy-navy">{liveBooking.level || '—'}</span>
@@ -376,16 +550,26 @@ export function PaymentModal({
               </div>
 
               <p className="text-xs leading-relaxed text-slate-600">
-                No online payment was claimed. Please pay{' '}
-                <strong>₹{liveBooking.amount.toLocaleString('en-IN')} cash</strong> at the academy
-                front desk. <strong>{ACADEMY_CONFIG.adminEmail}</strong> will approve and issue your
-                receipt once received.
+                {liveBooking.paymentMethod === 'UPI' ? (
+                  <>
+                    Your receipt passed all automated checks (including matching UPI ID{' '}
+                    <span className="font-mono font-semibold">{targetUpiId}</span> and exact
+                    amount). <strong>{ACADEMY_CONFIG.adminEmail}</strong> will perform the final
+                    bank confirmation and issue your receipt. This screen updates automatically.
+                  </>
+                ) : (
+                  <>
+                    Please pay <strong>₹{liveBooking.amount.toLocaleString('en-IN')} cash</strong>{' '}
+                    at the academy counter. <strong>{ACADEMY_CONFIG.adminEmail}</strong> will
+                    confirm your booking and issue your official receipt.
+                  </>
+                )}
               </p>
 
               {emailResult?.sent ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 flex items-center gap-2">
                   <Mail className="h-4 w-4 text-emerald-600 shrink-0" />
-                  Reservation alert emailed to <strong>{emailResult.adminEmail}</strong>.
+                  Verification request emailed to <strong>{emailResult.adminEmail}</strong>.
                 </div>
               ) : emailResult ? (
                 <div className="rounded-xl border border-sky-200 bg-academy-ice/60 p-4 space-y-3">
@@ -518,11 +702,11 @@ export function PaymentModal({
                 }`}
               >
                 <CreditCard className="h-3.5 w-3.5 shrink-0" />
-                <span>2. Secure Payment</span>
+                <span>2. Pay &amp; Verify</span>
               </div>
               <div className="flex items-center justify-end gap-1.5 text-slate-400">
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                <span>3. Verified Receipt</span>
+                <span>3. Confirmed</span>
               </div>
             </div>
 
@@ -670,7 +854,7 @@ export function PaymentModal({
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
                     <p className="text-[11px] text-slate-500">
-                      Payment QR &amp; gateway open in the next step.
+                      Payment QR opens after you select your playing level.
                     </p>
                     <div className="flex items-center gap-2.5">
                       <button
@@ -685,14 +869,14 @@ export function PaymentModal({
                         disabled={!levelSelected || !levelEligible}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-academy-blue px-6 py-2.5 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        Continue to Payment
+                        Continue to Payment QR
                         <ArrowRight className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
                 </form>
               ) : (
-                /* STEP 2: Secure Payment Gateway & QR Overview (No Fake UTR Bypass!) */
+                /* STEP 2: Payment QR + Mandatory Screenshot Proof Verification */
                 <div className="space-y-4">
                   {/* Entered Player Details Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-2.5 text-xs">
@@ -735,7 +919,7 @@ export function PaymentModal({
                       }`}
                     >
                       <QrCode className="h-4 w-4 shrink-0" />
-                      <span>Online / UPI QR</span>
+                      <span>UPI QR + Receipt Proof</span>
                     </button>
                     <button
                       type="button"
@@ -757,10 +941,10 @@ export function PaymentModal({
                   {method === 'UPI' ? (
                     gateway.loading ? (
                       <div className="rounded-2xl border border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500">
-                        Checking secure payment gateway status...
+                        Loading secure payment options...
                       </div>
                     ) : gateway.razorpayEnabled ? (
-                      /* LIVE RAZORPAY VERIFIED GATEWAY — ZERO FAKE PAYMENTS */
+                      /* LIVE RAZORPAY AUTOMATIC GATEWAY (takes priority when configured) */
                       <div className="rounded-2xl border border-emerald-200 bg-[#041b33] p-5 text-white space-y-4">
                         <div className="flex items-start justify-between gap-3">
                           <div>
@@ -769,41 +953,11 @@ export function PaymentModal({
                               Verified Live Payment Gateway — Razorpay
                             </p>
                             <p className="text-xs text-sky-200/90 mt-1">
-                              Real bank verification enabled. Your booking is only created after
-                              your bank confirms the payment.
+                              Real bank verification enabled. Instant receipt generated upon payment.
                             </p>
                           </div>
                           <Lock className="h-5 w-5 text-emerald-400 shrink-0" />
                         </div>
-
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-[11px] font-semibold">
-                          {['Dynamic UPI QR', 'PhonePe / GPay', 'Paytm / BHIM', 'Cards & NetBanking'].map(
-                            (label) => (
-                              <div
-                                key={label}
-                                className="rounded-lg border border-white/15 bg-white/8 py-2 px-2 text-sky-100"
-                              >
-                                {label}
-                              </div>
-                            )
-                          )}
-                        </div>
-
-                        <ul className="space-y-1.5 text-xs text-sky-100/90">
-                          <li className="flex items-center gap-2">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                            Amount is locked on our server — cannot be altered or faked
-                          </li>
-                          <li className="flex items-center gap-2">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                            No manual UTR typing needed — verified cryptographically with Razorpay
-                          </li>
-                          <li className="flex items-center gap-2">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                            Instant official receipt generated immediately upon payment
-                          </li>
-                        </ul>
-
                         <button
                           type="button"
                           onClick={handleRazorpayPay}
@@ -817,75 +971,227 @@ export function PaymentModal({
                         </button>
                       </div>
                     ) : (
-                      /* GATEWAY KEYS NOT ADDED YET — FRAUD-PROOF LOCKED PREVIEW */
-                      <div className="rounded-2xl border border-amber-300 bg-[#050b1d] p-5 text-white space-y-4">
-                        <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-3 text-xs text-amber-100">
-                          <ShieldAlert className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
-                          <div className="space-y-1">
-                            <p className="font-bold text-amber-200">
-                              Fake UTR Protection Active — Live Gateway Setup Pending
-                            </p>
-                            <p className="leading-relaxed text-amber-100/90">
-                              Manual 12-digit UTR entry is permanently disabled so fake transaction
-                              IDs can never be submitted to the admin. Automatic bank-verified UPI
-                              QR payments via <strong>Razorpay</strong> turn on instantly once the
-                              owner adds <span className="font-mono">RAZORPAY_KEY_ID</span> and{' '}
-                              <span className="font-mono">RAZORPAY_KEY_SECRET</span> in server
-                              settings.
-                            </p>
+                      /* UPI QR + MANDATORY SCREENSHOT PROOF + AI VERIFICATION */
+                      <div className="space-y-4">
+                        {/* Step A: Scan QR & Pay */}
+                        <div className="rounded-2xl border border-slate-200 bg-[#041b33] p-4 sm:p-5 text-white space-y-4">
+                          <div className="flex flex-col sm:flex-row items-center gap-4">
+                            <img
+                              src={ACADEMY_CONFIG.assets.qr}
+                              alt="Featherstrike PhonePe UPI QR code"
+                              className="w-36 sm:w-40 rounded-xl border border-white/20 bg-white p-1 shrink-0"
+                            />
+                            <div className="space-y-2.5 w-full text-xs">
+                              <div>
+                                <p className="font-bold text-academy-lime text-sm">
+                                  Step A — Pay ₹{job.amount.toLocaleString('en-IN')} via UPI
+                                </p>
+                                <p className="text-sky-200/85 mt-0.5 leading-relaxed">
+                                  Scan this QR or copy the UPI ID below. After paying, take a{' '}
+                                  <strong>full screenshot</strong> showing the UPI ID{' '}
+                                  <span className="font-mono text-white">{targetUpiId}</span>.
+                                </p>
+                              </div>
+
+                              <div className="grid grid-cols-1 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => copyValue('vpa', targetUpiId)}
+                                  className="w-full flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-white/10 px-3 py-2 hover:bg-white/15 cursor-pointer"
+                                >
+                                  <span className="truncate font-mono">{targetUpiId}</span>
+                                  {copiedKey === 'vpa' ? (
+                                    <Check className="h-3.5 w-3.5 text-academy-lime shrink-0" />
+                                  ) : (
+                                    <Copy className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copyValue('amt', String(job.amount))}
+                                  className="w-full flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-white/10 px-3 py-2 hover:bg-white/15 cursor-pointer"
+                                >
+                                  <span className="font-mono font-semibold">
+                                    Exact Amount: ₹{job.amount.toLocaleString('en-IN')}
+                                  </span>
+                                  {copiedKey === 'amt' ? (
+                                    <Check className="h-3.5 w-3.5 text-academy-lime shrink-0" />
+                                  ) : (
+                                    <Copy className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+                                  )}
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {UPI_APPS.map((app) => (
+                                  <button
+                                    key={app}
+                                    type="button"
+                                    onClick={() => setUpiApp(app)}
+                                    className={`rounded-md px-2 py-1 text-[10px] font-semibold transition cursor-pointer ${
+                                      upiApp === app
+                                        ? 'bg-academy-lime text-academy-navy'
+                                        : 'bg-white/10 text-sky-100 hover:bg-white/20'
+                                    }`}
+                                  >
+                                    {app}
+                                  </button>
+                                ))}
+                              </div>
+
+                              <a
+                                href={upiHref}
+                                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-academy-blue px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-600 transition"
+                              >
+                                <Smartphone className="h-3.5 w-3.5" />
+                                Open {upiApp} to Pay ₹{job.amount.toLocaleString('en-IN')}
+                              </a>
+                            </div>
                           </div>
                         </div>
 
-                        <div className="flex flex-col sm:flex-row items-center gap-4 rounded-xl border border-white/10 bg-white/5 p-4">
-                          <img
-                            src={ACADEMY_CONFIG.assets.qr}
-                            alt="Academy UPI QR reference"
-                            className="w-32 rounded-lg border border-white/20 bg-white p-1 shrink-0"
+                        {/* Step B: Mandatory Receipt Screenshot Upload & Verification */}
+                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-5 space-y-4">
+                          <div>
+                            <p className="font-bold text-academy-navy text-sm flex items-center gap-1.5">
+                              <ScanSearch className="h-4 w-4 text-academy-blue" />
+                              Step B — Upload &amp; Verify Payment Receipt Screenshot
+                            </p>
+                            <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                              Manual 12-digit UTR typing is disabled. Upload your clear{' '}
+                              <strong>{upiApp} payment receipt screenshot</strong> — our verifier
+                              checks that it is genuine, marked <strong>Successful</strong>, paid
+                              to <span className="font-mono font-semibold">{targetUpiId}</span>,
+                              for exactly{' '}
+                              <strong>₹{job.amount.toLocaleString('en-IN')}</strong>, and never used
+                              before.
+                            </p>
+                          </div>
+
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleFileChange}
+                            className="hidden"
                           />
-                          <div className="space-y-2 text-xs w-full">
-                            <p className="font-semibold text-sky-200">
-                              Academy Official UPI QR (Display Preview)
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => copyValue('vpa', ACADEMY_CONFIG.upiVpa)}
-                              className="w-full flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-white/10 px-3 py-2 hover:bg-white/15 cursor-pointer"
-                            >
-                              <span className="truncate font-mono">{ACADEMY_CONFIG.upiVpa}</span>
-                              {copiedKey === 'vpa' ? (
-                                <Check className="h-3.5 w-3.5 text-academy-lime shrink-0" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => copyValue('amt', String(job.amount))}
-                              className="w-full flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-white/10 px-3 py-2 hover:bg-white/15 cursor-pointer"
-                            >
-                              <span className="font-mono font-semibold">
-                                Payable: ₹{job.amount.toLocaleString('en-IN')}
-                              </span>
-                              {copiedKey === 'amt' ? (
-                                <Check className="h-3.5 w-3.5 text-academy-lime shrink-0" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                              )}
-                            </button>
-                          </div>
-                        </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMethod('Cash');
-                            setError('');
-                          }}
-                          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-academy-lime px-4 py-3 text-sm font-bold text-academy-navy hover:bg-lime-300 transition cursor-pointer"
-                        >
-                          <Banknote className="h-4 w-4" />
-                          Switch to Cash on Arrival to Reserve Now
-                        </button>
+                          {!screenshotDataUrl ? (
+                            <button
+                              type="button"
+                              onClick={() => fileInputRef.current?.click()}
+                              className="w-full rounded-xl border-2 border-dashed border-sky-300 bg-white px-4 py-6 text-center hover:border-academy-blue hover:bg-sky-50/50 transition cursor-pointer"
+                            >
+                              <Upload className="mx-auto h-7 w-7 text-academy-blue mb-2" />
+                              <p className="text-xs font-bold text-academy-navy">
+                                Click to upload payment receipt screenshot
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                JPG, PNG, or WebP · Must show UPI ID{' '}
+                                <span className="font-mono">{targetUpiId}</span> &amp; ₹{job.amount}
+                              </p>
+                            </button>
+                          ) : (
+                            <div className="flex flex-col sm:flex-row items-center gap-4 rounded-xl border border-slate-200 bg-white p-3">
+                              <img
+                                src={screenshotDataUrl}
+                                alt="Uploaded payment receipt preview"
+                                className="h-32 w-24 rounded-lg object-cover border border-slate-200 shrink-0"
+                              />
+                              <div className="flex-1 min-w-0 space-y-2 text-xs w-full">
+                                <p className="font-semibold text-academy-navy truncate">
+                                  {screenshotName || 'payment-receipt.jpg'}
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={handleVerifyScreenshot}
+                                    disabled={verifyingReceipt || receiptVerified}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-academy-blue px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <ScanSearch className="h-3.5 w-3.5" />
+                                    {verifyingReceipt
+                                      ? 'Verifying Receipt...'
+                                      : receiptVerified
+                                      ? 'Verified!'
+                                      : 'Verify Receipt Screenshot'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => fileInputRef.current?.click()}
+                                    disabled={verifyingReceipt}
+                                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    Change Image
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Live 6-Point Verification Checklist */}
+                          {receiptChecks.length > 0 && (
+                            <div
+                              className={`rounded-xl border p-3.5 space-y-2 text-xs ${
+                                receiptVerified
+                                  ? 'border-emerald-200 bg-emerald-50/70'
+                                  : 'border-red-200 bg-red-50/70'
+                              }`}
+                            >
+                              <p
+                                className={`font-bold ${
+                                  receiptVerified ? 'text-emerald-900' : 'text-red-900'
+                                }`}
+                              >
+                                {receiptVerified
+                                  ? 'All Verification Checks Passed'
+                                  : 'Verification Failed — Booking Blocked'}
+                              </p>
+                              <ul className="space-y-1.5">
+                                {receiptChecks.map((c) => (
+                                  <li key={c.key} className="flex items-start gap-2">
+                                    {c.passed ? (
+                                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                    ) : (
+                                      <XCircle className="h-3.5 w-3.5 text-red-600 shrink-0 mt-0.5" />
+                                    )}
+                                    <div className="min-w-0">
+                                      <span
+                                        className={`font-semibold ${
+                                          c.passed ? 'text-emerald-900' : 'text-red-900'
+                                        }`}
+                                      >
+                                        {c.label}:
+                                      </span>{' '}
+                                      <span className="text-slate-700">{c.detail}</span>
+                                    </div>
+                                  </li>
+                                ))}
+                              </ul>
+                              {extractedInfo && (extractedInfo.utrFound || extractedInfo.dateTimeFound) && (
+                                <p className="pt-1.5 border-t border-black/10 text-[11px] text-slate-600 font-mono">
+                                  {extractedInfo.appDetected ? `${extractedInfo.appDetected} · ` : ''}
+                                  {extractedInfo.utrFound ? `UTR ${extractedInfo.utrFound} · ` : ''}
+                                  {extractedInfo.dateTimeFound || ''}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={handleSubmitVerifiedUpi}
+                            disabled={!receiptVerified || !receiptToken || submitting || sessionExpired}
+                            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-700 transition disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <ShieldCheck className="h-4 w-4" />
+                            {submitting
+                              ? verifyingText || 'Submitting...'
+                              : receiptVerified
+                              ? 'Confirm & Submit Verified Booking'
+                              : 'Verify Screenshot Above to Unlock Booking'}
+                          </button>
+                        </div>
                       </div>
                     )
                   ) : (

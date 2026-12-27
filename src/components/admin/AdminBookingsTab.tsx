@@ -6,10 +6,13 @@ import {
   Clock,
   Copy,
   Download,
+  Image as ImageIcon,
   Printer,
   Search,
+  X,
   XCircle,
 } from 'lucide-react';
+import { api } from '../../lib/api';
 import { BookingRecord, BookingStatus, BookingType } from '../../lib/types';
 import { formatTimestamp } from '../../lib/constants';
 import { downloadCSV, formatINR } from './adminUtils';
@@ -45,6 +48,32 @@ export function AdminBookingsTab({
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'UPI' | 'Cash'>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [copiedUtrId, setCopiedUtrId] = useState<string | null>(null);
+  const [proofModal, setProofModal] = useState<{
+    booking: BookingRecord;
+    url: string | null;
+    loading: boolean;
+    error: string;
+  } | null>(null);
+
+  const openReceiptProof = async (booking: BookingRecord) => {
+    setProofModal({ booking, url: null, loading: true, error: '' });
+    try {
+      const url = await api.fetchReceiptProofUrl(booking.id, true);
+      setProofModal({ booking, url, loading: false, error: '' });
+    } catch (err) {
+      setProofModal({
+        booking,
+        url: null,
+        loading: false,
+        error: err instanceof Error ? err.message : 'Could not load receipt screenshot.',
+      });
+    }
+  };
+
+  const closeReceiptProof = () => {
+    if (proofModal?.url) URL.revokeObjectURL(proofModal.url);
+    setProofModal(null);
+  };
 
   const utrCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -403,12 +432,21 @@ export function AdminBookingsTab({
                                 </>
                               )}
                             </button>
-                            {(utrCounts.get(b.utr.replace(/\D/g, '')) || 0) > 1 && (
+                            {(utrCounts.get(b.utr.replace(/\D/g, '')) || 0) > 1 && b.utr.replace(/\D/g, '').length >= 10 && (
                               <span className="inline-flex items-center gap-0.5 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
                                 <AlertTriangle className="h-2.5 w-2.5" />
                                 Duplicate UTR
                               </span>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => openReceiptProof(b)}
+                              className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-academy-blue hover:bg-sky-100 cursor-pointer"
+                              title="View uploaded payment receipt screenshot"
+                            >
+                              <ImageIcon className="h-2.5 w-2.5" />
+                              View Proof
+                            </button>
                           </>
                         ) : (
                           <span className="font-mono text-slate-800 font-medium">
@@ -500,6 +538,63 @@ export function AdminBookingsTab({
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {proofModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 overflow-y-auto">
+          <div className="relative my-auto w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between bg-[#041b33] px-5 py-3.5 text-white">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-academy-lime truncate">
+                  Payment Receipt Proof
+                </p>
+                <p className="text-[11px] text-sky-200 truncate">
+                  {proofModal.booking.userName} · ₹{proofModal.booking.amount} ·{' '}
+                  <span className="font-mono">{proofModal.booking.utr || proofModal.booking.id}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeReceiptProof}
+                className="rounded-lg p-1 text-sky-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                aria-label="Close proof viewer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              {proofModal.booking.adminNote && (
+                <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-900">
+                  {proofModal.booking.adminNote}
+                </p>
+              )}
+              {proofModal.loading ? (
+                <div className="py-12 text-center text-xs text-slate-500">
+                  Loading receipt screenshot...
+                </div>
+              ) : proofModal.error ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-4 text-center text-xs text-amber-900">
+                  {proofModal.error}
+                </div>
+              ) : proofModal.url ? (
+                <img
+                  src={proofModal.url}
+                  alt="Uploaded UPI receipt proof"
+                  className="mx-auto max-h-[65vh] w-auto rounded-xl border border-slate-200 object-contain"
+                />
+              ) : null}
+              <div className="flex justify-end pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={closeReceiptProof}
+                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-academy-navy hover:bg-slate-50 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

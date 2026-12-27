@@ -33,6 +33,16 @@ import {
   verifyRazorpaySignature,
   verifyRazorpayWebhookSignature,
 } from './server/payments';
+import {
+  EXPECTED_UPI_ID,
+  ParsedReceiptImage,
+  ReceiptProofStorage,
+  ReceiptVerifyError,
+  analyzeReceiptWithGemini,
+  evaluateReceiptChecks,
+  isReceiptVerifierConfigured,
+  parseAndValidateReceiptImage,
+} from './server/receiptVerifier';
 
 dotenv.config();
 
@@ -89,6 +99,33 @@ function sweepExpiredGatewayOrders() {
 }
 
 const store = createAcademyStore(__dirname);
+const receiptStorage = new ReceiptProofStorage(__dirname);
+
+interface PendingReceiptVerification {
+  token: string;
+  userId: string;
+  type: 'court' | 'personal' | 'membership';
+  title: string;
+  amount: number;
+  image: ParsedReceiptImage;
+  utrFound: string | null;
+  appDetected: string | null;
+  dateTimeFound: string | null;
+  upiIdFound: string | null;
+  expiresAt: number;
+  consumed: boolean;
+}
+
+const pendingReceiptTokens = new Map<string, PendingReceiptVerification>();
+
+function sweepExpiredReceiptTokens() {
+  const now = Date.now();
+  for (const [k, v] of pendingReceiptTokens.entries()) {
+    if (v.expiresAt <= now) {
+      pendingReceiptTokens.delete(k);
+    }
+  }
+}
 
 function getEnvAdminPassword(): string {
   return (process.env.ADMIN_PORTAL_PASSWORD || '').trim();
@@ -405,7 +442,7 @@ async function startServer() {
   const app = express();
   app.use(
     express.json({
-      limit: '512kb',
+      limit: '2mb',
       verify: (req, _res, buf) => {
         (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
       },
@@ -425,6 +462,7 @@ async function startServer() {
       storage: store.mode,
       gatewayEnabled: rzp.enabled,
       gatewayName: 'Razorpay',
+      screenshotVerifyEnabled: isReceiptVerifierConfigured(),
     });
   });
 
@@ -435,6 +473,8 @@ async function startServer() {
       keyId: rzp.enabled ? rzp.keyId : undefined,
       gatewayName: 'Razorpay',
       webhookConfigured: Boolean(rzp.webhookSecret),
+      screenshotVerifyEnabled: isReceiptVerifierConfigured(),
+      expectedUpiId: EXPECTED_UPI_ID,
       manualUtrEnabled: false,
     });
   });
@@ -1401,6 +1441,205 @@ async function startServer() {
   });
 
   app.post(
+    '/api/payments/verify-receipt',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in first.' });
+        return;
+      }
+
+      sweepExpiredReceiptTokens();
+      const body = req.body ?? {};
+      const type = body.type;
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const summary = typeof body.summary === 'string' ? body.summary.trim() : '';
+      const date = typeof body.date === 'string' ? body.date.trim() : undefined;
+      const court = typeof body.court === 'number' ? body.court : undefined;
+      const slotKeys: string[] = Array.isArray(body.slotKeys)
+        ? body.slotKeys.filter((k: unknown) => typeof k === 'string')
+        : [];
+      const slotHours: number[] = Array.isArray(body.slotHours)
+        ? body.slotHours.filter((h: unknown) => typeof h === 'number')
+        : [];
+      const category = typeof body.category === 'string' ? body.category.trim() : undefined;
+      const level = typeof body.level === 'string' ? body.level.trim() : '';
+      const screenshotDataUrl =
+        typeof body.screenshotDataUrl === 'string' ? body.screenshotDataUrl : '';
+
+      if (!['court', 'personal', 'membership'].includes(type)) {
+        res.status(400).json({ error: 'Invalid booking type.' });
+        return;
+      }
+      if (!title || title.length > 120 || !summary || summary.length > 600) {
+        res.status(400).json({ error: 'Invalid booking details.' });
+        return;
+      }
+      if (!level || !isValidPlayingLevel(level)) {
+        res.status(400).json({ error: 'Please select your playing level first.' });
+        return;
+      }
+      if (requiresStatePlus(type, title) && !isStatePlusLevel(level)) {
+        res.status(400).json({
+          error: 'This programme requires State, National, or International level play.',
+        });
+        return;
+      }
+
+      const price = calculateServerBookingAmount({
+        type,
+        title,
+        summary,
+        date,
+        court,
+        slotKeys,
+        slotHours,
+        category,
+      });
+      if (!price.valid || price.amount <= 0) {
+        res.status(400).json({ error: price.error || 'Could not calculate booking amount.' });
+        return;
+      }
+
+      if (type === 'court' && date) {
+        const existingSlots = await store.listSlots(date);
+        const takenSet = new Set(existingSlots.map((s) => s.slotKey));
+        if (slotKeys.some((k) => takenSet.has(k))) {
+          res.status(409).json({
+            error: 'One of the selected court slots is already booked. Choose another slot.',
+          });
+          return;
+        }
+      }
+
+      let image: ParsedReceiptImage;
+      let analysis;
+      try {
+        image = parseAndValidateReceiptImage(screenshotDataUrl);
+        if (receiptStorage.hasHash(image.sha256)) {
+          res.status(422).json({
+            verified: false,
+            error: 'This exact payment receipt screenshot has already been used for another booking.',
+            checks: [
+              {
+                key: 'unique',
+                label: 'Unique receipt (never used before)',
+                passed: false,
+                detail: 'Duplicate screenshot detected — each booking requires a new payment.',
+              },
+            ],
+          });
+          return;
+        }
+        analysis = await analyzeReceiptWithGemini(image, price.amount);
+      } catch (err) {
+        if (err instanceof ReceiptVerifyError) {
+          res.status(err.status).json({ verified: false, error: err.message });
+          return;
+        }
+        throw err;
+      }
+
+      const existingBookings = await store.listAllBookings();
+      const duplicateUtr = Boolean(
+        analysis.utrFound &&
+          existingBookings.some(
+            (b) =>
+              b.status !== 'rejected' &&
+              b.utr &&
+              b.utr.replace(/\D/g, '') === analysis.utrFound
+          )
+      );
+
+      const evaluation = evaluateReceiptChecks({
+        analysis,
+        expectedAmountINR: price.amount,
+        duplicateScreenshot: receiptStorage.hasHash(image.sha256),
+        duplicateUtr,
+      });
+
+      const extracted = {
+        appDetected: analysis.appDetected,
+        amountFound: analysis.amountFound,
+        upiIdFound: analysis.upiIdFound,
+        utrFound: analysis.utrFound,
+        dateTimeFound: analysis.dateTimeFound,
+        status: analysis.status,
+      };
+
+      if (!evaluation.allPassed) {
+        res.status(422).json({
+          verified: false,
+          checks: evaluation.checks,
+          extracted,
+          error:
+            evaluation.summaryError ||
+            `Receipt could not be verified for ₹${price.amount} to ${EXPECTED_UPI_ID}.`,
+        });
+        return;
+      }
+
+      const receiptToken = `rcpt_${crypto.randomBytes(24).toString('hex')}`;
+      pendingReceiptTokens.set(receiptToken, {
+        token: receiptToken,
+        userId: user.userId,
+        type,
+        title,
+        amount: price.amount,
+        image,
+        utrFound: analysis.utrFound,
+        appDetected: analysis.appDetected,
+        dateTimeFound: analysis.dateTimeFound,
+        upiIdFound: analysis.upiIdFound,
+        expiresAt: Date.now() + 1000 * 60 * 15,
+        consumed: false,
+      });
+
+      res.json({
+        verified: true,
+        receiptToken,
+        checks: evaluation.checks,
+        extracted,
+      });
+    })
+  );
+
+  app.get(
+    '/api/bookings/:id/receipt-proof',
+    asyncRoute(async (req, res) => {
+      const bookingId = req.params.id;
+      const booking = await store.findBookingById(bookingId);
+      if (!booking) {
+        res.status(404).json({ error: 'Booking not found.' });
+        return;
+      }
+
+      const tokenParam = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+      const adminEmail = await getAuthenticatedAdminEmail(req);
+      const user = await getAuthenticatedUser(req);
+      const allowed =
+        Boolean(adminEmail) ||
+        Boolean(user && user.userId === booking.userId) ||
+        Boolean(tokenParam && safeEqualHex(tokenParam, booking.approvalToken));
+
+      if (!allowed) {
+        res.status(403).json({ error: 'Not authorized to view this payment receipt.' });
+        return;
+      }
+
+      const proof = receiptStorage.findProofFile(bookingId);
+      if (!proof) {
+        res.status(404).json({ error: 'No receipt screenshot attached for this booking.' });
+        return;
+      }
+
+      res.setHeader('Content-Type', proof.mimeType);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.sendFile(proof.filePath);
+    })
+  );
+
+  app.post(
     '/api/bookings',
     asyncRoute(async (req, res) => {
       const user = await getAuthenticatedUser(req);
@@ -1429,6 +1668,8 @@ async function startServer() {
         typeof body.associationId === 'string' ? body.associationId.trim().slice(0, 40) : '';
       const associationId = associationIdRaw || undefined;
       const level = typeof body.level === 'string' ? body.level.trim() : '';
+      const receiptToken =
+        typeof body.receiptToken === 'string' ? body.receiptToken.trim() : '';
 
       if (!['court', 'personal', 'membership'].includes(type)) {
         res.status(400).json({ error: 'Invalid booking type.' });
@@ -1449,15 +1690,6 @@ async function startServer() {
         return;
       }
 
-      // Strictly block manual typed UTR / unverified online payments to prevent fake bookings
-      if (paymentMethod === 'UPI') {
-        res.status(403).json({
-          error:
-            'Manual UTR entry is disabled to prevent fake payments. Complete online payment through the verified Razorpay gateway, or choose Cash on Arrival.',
-        });
-        return;
-      }
-
       const price = calculateServerBookingAmount({
         type,
         title,
@@ -1473,9 +1705,58 @@ async function startServer() {
         return;
       }
 
+      let verifiedReceipt: PendingReceiptVerification | null = null;
+      if (paymentMethod === 'UPI') {
+        sweepExpiredReceiptTokens();
+        if (!receiptToken) {
+          res.status(403).json({
+            error: `Manual UTR entry is disabled. Upload and verify your payment receipt screenshot showing ${EXPECTED_UPI_ID}, or choose Cash on Arrival.`,
+          });
+          return;
+        }
+        const entry = pendingReceiptTokens.get(receiptToken);
+        if (!entry || entry.userId !== user.userId) {
+          res.status(403).json({
+            error: 'Receipt verification token is invalid or expired. Please re-verify your screenshot.',
+          });
+          return;
+        }
+        if (entry.consumed || entry.expiresAt <= Date.now()) {
+          pendingReceiptTokens.delete(receiptToken);
+          res.status(409).json({
+            error: 'This verified receipt has already been used or expired. Upload your payment receipt again.',
+          });
+          return;
+        }
+        if (
+          entry.type !== type ||
+          entry.title !== title ||
+          entry.amount !== price.amount
+        ) {
+          res.status(400).json({
+            error: 'Booking details changed after receipt verification. Please verify your receipt again.',
+          });
+          return;
+        }
+        if (receiptStorage.hasHash(entry.image.sha256)) {
+          pendingReceiptTokens.delete(receiptToken);
+          res.status(409).json({
+            error: 'This payment receipt screenshot was already submitted for another booking.',
+          });
+          return;
+        }
+        verifiedReceipt = entry;
+      }
+
       const nowIso = new Date().toISOString();
       const bookingId = `BK${Date.now()}${crypto.randomInt(100, 999)}`;
       const approvalToken = crypto.randomBytes(20).toString('hex');
+
+      const receiptSummaryNote = verifiedReceipt
+        ? `AI-Verified Receipt (${verifiedReceipt.appDetected || 'UPI'}): UPI ${EXPECTED_UPI_ID} matched · ₹${price.amount}${
+            verifiedReceipt.utrFound ? ` · UTR ${verifiedReceipt.utrFound}` : ''
+          }${verifiedReceipt.dateTimeFound ? ` · ${verifiedReceipt.dateTimeFound}` : ''}`
+        : undefined;
 
       const booking: StoredBooking = {
         id: bookingId,
@@ -1498,11 +1779,12 @@ async function startServer() {
         baseAmount: price.baseAmount,
         discountPercent: price.discountPercent,
         discountLabel: price.discountLabel,
-        paymentMethod: 'Cash',
-        utr: undefined,
+        paymentMethod,
+        utr: verifiedReceipt ? verifiedReceipt.utrFound || `SCR-${bookingId.slice(-8)}` : undefined,
         associationId,
         level,
         status: 'pending',
+        adminNote: receiptSummaryNote,
         approvalToken,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -1522,14 +1804,26 @@ async function startServer() {
             }))
           : [];
 
+      if (verifiedReceipt) {
+        verifiedReceipt.consumed = true;
+      }
+
       try {
         await store.createBookingWithSlots(booking, slots);
       } catch (err) {
+        if (verifiedReceipt) {
+          verifiedReceipt.consumed = false;
+        }
         if (isSlotConflictError(err)) {
           res.status(409).json({ error: err.message });
           return;
         }
         throw err;
+      }
+
+      if (verifiedReceipt) {
+        receiptStorage.saveProof(bookingId, verifiedReceipt.image);
+        pendingReceiptTokens.delete(receiptToken);
       }
 
       const baseUrl = getAppBaseUrl(req);

@@ -230,9 +230,64 @@ export const api = {
     keyId?: string;
     gatewayName: string;
     webhookConfigured: boolean;
+    screenshotVerifyEnabled: boolean;
+    expectedUpiId: string;
     manualUtrEnabled: boolean;
   }> {
     return apiRequest('/api/payments/config');
+  },
+
+  async verifyReceiptScreenshot(payload: PendingJob & {
+    level: string;
+    associationId?: string;
+    screenshotDataUrl: string;
+  }): Promise<{
+    verified: boolean;
+    receiptToken?: string;
+    checks?: Array<{ key: string; label: string; passed: boolean; detail: string }>;
+    extracted?: {
+      appDetected: string | null;
+      amountFound: number | null;
+      upiIdFound: string | null;
+      utrFound: string | null;
+      dateTimeFound: string | null;
+      status: string;
+    };
+    error?: string;
+  }> {
+    const token = getSessionToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    const res = await fetch('/api/payments/verify-receipt', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok && res.status !== 422) {
+      throw new ApiError(data.error || `Verification failed (${res.status})`, res.status);
+    }
+    return data;
+  },
+
+  async fetchReceiptProofUrl(bookingId: string, useAdminToken = true): Promise<string> {
+    const headers: Record<string, string> = {};
+    if (useAdminToken && inMemoryAdminToken) {
+      headers['X-Admin-Token'] = inMemoryAdminToken;
+    } else {
+      const token = getSessionToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}/receipt-proof`, {
+      headers,
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new ApiError(errData.error || 'No payment screenshot found for this booking.', res.status);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
   },
 
   async createRazorpayOrder(payload: PendingJob & {
@@ -272,7 +327,7 @@ export const api = {
 
   async createBooking(payload: PendingJob & {
     paymentMethod: 'UPI' | 'Cash';
-    utr?: string;
+    receiptToken?: string;
     associationId?: string;
     level: string;
   }): Promise<{ booking: BookingRecord; emailResult: EmailDispatchResult }> {
