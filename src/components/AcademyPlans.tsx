@@ -1,6 +1,8 @@
 import { Check } from 'lucide-react';
 import { ACADEMY_CONFIG } from '../lib/constants';
 import { PendingJob } from '../lib/types';
+import { Tilt3D } from './Tilt3D';
+import { Reveal3D } from './Reveal3D';
 
 interface AcademyPlansProps {
   onStartPayment: (job: PendingJob) => void;
@@ -8,26 +10,27 @@ interface AcademyPlansProps {
 
 export function AcademyPlans({ onStartPayment }: AcademyPlansProps) {
   return (
-    <section id="join" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
-      <div className="mb-6 space-y-2">
-        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
-          Join the academy
-        </h2>
-        <div className="rounded-2xl border border-white/15 bg-academy-navy/90 backdrop-blur-sm px-5 py-3.5 text-sm text-white">
-          <strong className="text-academy-lime">Eligibility:</strong> Advanced and Professional need a badminton association ID and at least state-level play. Beginner and Intermediate are open to all.
+    <Reveal3D>
+      <section id="join" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
+        <div className="mb-6 space-y-2">
+          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
+            Join the academy
+          </h2>
+          <div className="rounded-2xl border border-white/15 bg-[#06284a]/94 px-5 py-3.5 text-sm text-white shadow-xl">
+            <strong className="text-academy-lime">Eligibility:</strong> Advanced and Professional need a badminton association ID and at least state-level play. Beginner and Intermediate are open to all.
+          </div>
         </div>
-      </div>
 
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        {ACADEMY_CONFIG.plans.map((plan) => (
-          <div
-            key={plan.name}
-            className={`flex flex-col rounded-2xl border p-6 shadow-sm ${
-              plan.name === 'Professional'
-                ? 'border-academy-lime/40 bg-academy-navy/95 text-white shadow-xl'
-                : 'border-academy-navy/10 bg-white text-academy-navy'
-            }`}
-          >
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {ACADEMY_CONFIG.plans.map((plan) => (
+            <Tilt3D key={plan.name} maxTilt={8} scale={1.03} className="rounded-2xl h-full">
+              <div
+                className={`flex h-full flex-col rounded-2xl border p-6 shadow-xl ${
+                  plan.name === 'Professional'
+                    ? 'border-academy-lime/45 bg-[#06284a]/96 text-white shadow-2xl'
+                    : 'border-white/20 bg-white/97 text-academy-navy'
+                }`}
+              >
             <h3 className="font-display text-3xl font-extrabold uppercase tracking-wide">
               {plan.name}
             </h3>
@@ -81,9 +84,11 @@ export function AcademyPlans({ onStartPayment }: AcademyPlansProps) {
             >
               Join {plan.name}
             </button>
-          </div>
-        ))}
-      </div>
-    </section>
+              </div>
+            </Tilt3D>
+          ))}
+        </div>
+      </section>
+    </Reveal3D>
   );
 }

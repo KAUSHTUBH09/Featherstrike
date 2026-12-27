@@ -2,6 +2,7 @@ import { useMemo, useState, FormEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { ACADEMY_CONFIG, getOfferForDate, getTodayISO } from '../lib/constants';
 import { PendingJob } from '../lib/types';
+import { Reveal3D } from './Reveal3D';
 
 interface PersonalTrainingProps {
   onStartPayment: (job: PendingJob) => void;
@@ -35,15 +36,16 @@ export function PersonalTraining({ onStartPayment }: PersonalTrainingProps) {
   };
 
   return (
-    <section id="coach" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
-      <div className="mb-6 space-y-2">
-        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
-          Personal training
-        </h2>
-        <div className="rounded-2xl border border-white/15 bg-academy-navy/90 backdrop-blur-sm px-5 py-3.5 text-sm text-white">
-          <strong className="text-academy-lime">Eligibility:</strong> Personal training is only for players with a badminton association ID who have played at least state level.
+    <Reveal3D>
+      <section id="coach" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
+        <div className="mb-6 space-y-2">
+          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
+            Personal training
+          </h2>
+          <div className="rounded-2xl border border-white/15 bg-[#06284a]/94 px-5 py-3.5 text-sm text-white shadow-xl">
+            <strong className="text-academy-lime">Eligibility:</strong> Personal training is only for players with a badminton association ID who have played at least state level.
+          </div>
         </div>
-      </div>
 
       <form
         onSubmit={handleSubmit}
@@ -129,7 +131,8 @@ export function PersonalTraining({ onStartPayment }: PersonalTrainingProps) {
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>
-      </form>
-    </section>
+        </form>
+      </section>
+    </Reveal3D>
   );
 }

@@ -12,6 +12,8 @@ import {
   makeSlotKey,
 } from '../lib/constants';
 import { PendingJob, TakenSlotRecord } from '../lib/types';
+import { Tilt3D } from './Tilt3D';
+import { Reveal3D } from './Reveal3D';
 
 interface CourtBookingProps {
   onStartPayment: (job: PendingJob) => void;
@@ -110,53 +112,55 @@ export function CourtBooking({ onStartPayment, refreshKey = 0 }: CourtBookingPro
   )}`;
 
   return (
-    <section id="book" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
-      <div className="mb-8 space-y-2">
-        <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
-          Book your court
-        </h2>
-        <p className="text-sm sm:text-base text-sky-100/85 max-w-2xl">
-          1. Choose a court. 2. Pick a date and time. Courts 1 to 4 are open mornings and evenings. Courts 5 and 6 are open mornings only. Booked slots lock in real time.
-        </p>
-      </div>
+    <Reveal3D>
+      <section id="book" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
+        <div className="mb-8 space-y-2">
+          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)]">
+            Book your court
+          </h2>
+          <p className="text-sm sm:text-base text-sky-100/85 max-w-2xl">
+            1. Choose a court. 2. Pick a date and time. Courts 1 to 4 are open mornings and evenings. Courts 5 and 6 are open mornings only. Booked slots lock in real time.
+          </p>
+        </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {[1, 2, 3, 4, 5, 6].map((num) => {
-          const active = court === num;
-          return (
-            <button
-              key={num}
-              type="button"
-              onClick={() => {
-                setCourt(num);
-                setSelectedSlots(new Map());
-              }}
-              aria-pressed={active}
-              className={`group overflow-hidden rounded-2xl border-4 text-left transition shadow-sm cursor-pointer ${
-                active
-                  ? 'border-academy-blue bg-academy-navy text-academy-lime shadow-lg'
-                  : 'border-white bg-white text-academy-navy hover:border-sky-200'
-              }`}
-            >
-              <div className="aspect-[16/10] w-full overflow-hidden">
-                <img
-                  src={ACADEMY_CONFIG.assets.courts[num - 1]}
-                  alt={`Court ${num}`}
-                  className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 px-4 py-3">
-                <span className="font-display text-2xl font-bold uppercase tracking-wide">
-                  Court {num}
-                </span>
-                <span className={`text-xs font-medium ${active ? 'text-sky-200' : 'text-academy-muted'}`}>
-                  {num < 5 ? 'Morning & evening' : 'Morning only'}
-                </span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3, 4, 5, 6].map((num) => {
+            const active = court === num;
+            return (
+              <Tilt3D key={num} maxTilt={8} scale={1.03} className="rounded-2xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCourt(num);
+                    setSelectedSlots(new Map());
+                  }}
+                  aria-pressed={active}
+                  className={`group w-full overflow-hidden rounded-2xl border-4 text-left transition shadow-xl cursor-pointer ${
+                    active
+                      ? 'border-academy-lime bg-academy-navy text-academy-lime shadow-2xl'
+                      : 'border-white bg-white text-academy-navy hover:border-sky-200'
+                  }`}
+                >
+                  <div className="aspect-[16/10] w-full overflow-hidden">
+                    <img
+                      src={ACADEMY_CONFIG.assets.courts[num - 1]}
+                      alt={`Court ${num}`}
+                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-4 py-3">
+                    <span className="font-display text-2xl font-bold uppercase tracking-wide">
+                      Court {num}
+                    </span>
+                    <span className={`text-xs font-medium ${active ? 'text-sky-200' : 'text-academy-muted'}`}>
+                      {num < 5 ? 'Morning & evening' : 'Morning only'}
+                    </span>
+                  </div>
+                </button>
+              </Tilt3D>
+            );
+          })}
+        </div>
 
       <div className="mt-6 grid gap-5 lg:grid-cols-12">
         <div className="lg:col-span-5 rounded-2xl border border-academy-navy/10 bg-white p-6 shadow-sm space-y-5">
@@ -333,6 +337,7 @@ export function CourtBooking({ onStartPayment, refreshKey = 0 }: CourtBookingPro
           </div>
         </div>
       </div>
-    </section>
+      </section>
+    </Reveal3D>
   );
 }

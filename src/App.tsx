@@ -17,7 +17,9 @@ import { NotificationPopup } from './components/NotificationPopup';
 import { ReceiptView } from './components/ReceiptView';
 import { AssistantChat } from './components/AssistantChat';
 import { TermsSection } from './components/TermsSection';
-import { SpaceBackground } from './components/SpaceBackground';
+import { Space3DScene } from './components/Space3DScene';
+import { Tilt3D } from './components/Tilt3D';
+import { Reveal3D } from './components/Reveal3D';
 
 const INTRO_STORAGE_KEY = 'fs_intro_done';
 const ACK_NOTIF_KEY = 'fs_ack_booking_notifs_v1';
@@ -213,7 +215,7 @@ export default function App() {
   if (authChecking) {
     return (
       <div className="relative isolate min-h-screen flex items-center justify-center p-6">
-        <SpaceBackground />
+        <Space3DScene />
         <div className="rounded-2xl bg-white/95 px-8 py-6 text-center shadow-2xl border border-white/20 space-y-2">
           <p className="font-display text-3xl font-extrabold italic uppercase text-academy-navy">
             Featherstrike
@@ -227,7 +229,7 @@ export default function App() {
   if (!profile) {
     return (
       <div className="relative isolate min-h-screen">
-        <SpaceBackground />
+        <Space3DScene />
         <AuthGate
           onAuthenticated={(saved) => setProfile(saved)}
           onOpenAdminPortal={() => setAdminPortalOpen(true)}
@@ -238,8 +240,8 @@ export default function App() {
 
   return (
     <div className="relative isolate min-h-screen flex flex-col">
-      <SpaceBackground />
-      <header className="no-print sticky top-0 z-30 border-b border-white/10 bg-[#040b24]/85 text-white backdrop-blur-md">
+      <Space3DScene />
+      <header className="no-print sticky top-0 z-30 border-b border-white/15 bg-[#040b24]/92 text-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <a
             href="#top"
@@ -348,35 +350,43 @@ export default function App() {
               </a>
               <a
                 href="#join"
-                className="rounded-xl border border-white/30 bg-white/10 px-6 py-3.5 text-sm font-bold text-white backdrop-blur-sm transition hover:bg-white/20 whitespace-nowrap"
+                className="rounded-xl border border-white/30 bg-[#0b1739]/80 px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#132659] whitespace-nowrap"
               >
                 Join the academy
               </a>
             </div>
             <div className="grid grid-cols-3 gap-3 max-w-md pt-2">
-              <div className="rounded-2xl border border-academy-navy/10 bg-white px-4 py-3 shadow-sm">
-                <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">6</p>
-                <p className="text-xs font-medium text-academy-muted mt-1">indoor courts</p>
-              </div>
-              <div className="rounded-2xl border border-academy-navy/10 bg-white px-4 py-3 shadow-sm">
-                <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">4</p>
-                <p className="text-xs font-medium text-academy-muted mt-1">training levels</p>
-              </div>
-              <div className="rounded-2xl border border-academy-navy/10 bg-white px-4 py-3 shadow-sm">
-                <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">5 AM</p>
-                <p className="text-xs font-medium text-academy-muted mt-1">first session</p>
-              </div>
+              <Tilt3D maxTilt={10} scale={1.04} className="rounded-2xl">
+                <div className="rounded-2xl border border-academy-navy/10 bg-white/95 px-4 py-3 shadow-lg">
+                  <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">6</p>
+                  <p className="text-xs font-medium text-academy-muted mt-1">indoor courts</p>
+                </div>
+              </Tilt3D>
+              <Tilt3D maxTilt={10} scale={1.04} className="rounded-2xl">
+                <div className="rounded-2xl border border-academy-navy/10 bg-white/95 px-4 py-3 shadow-lg">
+                  <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">4</p>
+                  <p className="text-xs font-medium text-academy-muted mt-1">training levels</p>
+                </div>
+              </Tilt3D>
+              <Tilt3D maxTilt={10} scale={1.04} className="rounded-2xl">
+                <div className="rounded-2xl border border-academy-navy/10 bg-white/95 px-4 py-3 shadow-lg">
+                  <p className="font-display text-3xl font-extrabold text-academy-blue leading-none">5 AM</p>
+                  <p className="text-xs font-medium text-academy-muted mt-1">first session</p>
+                </div>
+              </Tilt3D>
             </div>
           </div>
 
           <div className="lg:col-span-6">
-            <div className="aspect-[4/3] w-full overflow-hidden rounded-3xl border border-white shadow-2xl">
-              <img
-                src={ACADEMY_CONFIG.assets.hero}
-                alt="Featherstrike indoor badminton hall"
-                className="h-full w-full object-cover"
-              />
-            </div>
+            <Tilt3D maxTilt={7} scale={1.02} className="rounded-3xl">
+              <div className="aspect-[4/3] w-full overflow-hidden rounded-3xl border border-white/25 shadow-[0_24px_70px_rgba(2,132,199,0.28)]">
+                <img
+                  src={ACADEMY_CONFIG.assets.hero}
+                  alt="Featherstrike indoor badminton hall"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            </Tilt3D>
           </div>
         </section>
 
@@ -389,72 +399,86 @@ export default function App() {
 
         <AcademyPlans onStartPayment={setPaymentJob} />
 
-        <section id="history" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
-          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)] mb-6">
-            Our academy
-          </h2>
-          <div className="grid gap-6 lg:grid-cols-12 items-center rounded-3xl border border-academy-navy/10 bg-white p-5 sm:p-7 shadow-sm">
-            <div className="lg:col-span-7 overflow-hidden rounded-2xl">
-              <img
-                src={ACADEMY_CONFIG.assets.history}
-                alt="The full Featherstrike academy hall"
-                className="w-full max-h-[460px] object-cover"
-              />
-            </div>
-            <div className="lg:col-span-5 space-y-4">
-              <h3 className="font-display text-3xl font-bold uppercase text-academy-navy">
-                Our story
-              </h3>
-              <p className="text-sm sm:text-base text-academy-muted leading-relaxed">
-                {ACADEMY_CONFIG.story}
-              </p>
-              <div className="border-t border-sky-100 pt-4 text-xs text-academy-muted space-y-1">
-                <p className="font-semibold text-academy-navy">Admin Verification &amp; Official Receipts</p>
-                <p>
-                  Every payment is reviewed inside the dedicated Featherstrike Admin Portal. Once approved, you receive an instant welcome notification and printable receipt.
-                </p>
+        <Reveal3D>
+          <section id="history" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
+            <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)] mb-6">
+              Our academy
+            </h2>
+            <Tilt3D maxTilt={4} scale={1.01} className="rounded-3xl">
+              <div className="grid gap-6 lg:grid-cols-12 items-center rounded-3xl border border-white/15 bg-white/97 p-5 sm:p-7 shadow-2xl">
+                <div className="lg:col-span-7 overflow-hidden rounded-2xl">
+                  <img
+                    src={ACADEMY_CONFIG.assets.history}
+                    alt="The full Featherstrike academy hall"
+                    className="w-full max-h-[460px] object-cover"
+                  />
+                </div>
+                <div className="lg:col-span-5 space-y-4">
+                  <h3 className="font-display text-3xl font-bold uppercase text-academy-navy">
+                    Our story
+                  </h3>
+                  <p className="text-sm sm:text-base text-academy-muted leading-relaxed">
+                    {ACADEMY_CONFIG.story}
+                  </p>
+                  <div className="border-t border-sky-100 pt-4 text-xs text-academy-muted space-y-1">
+                    <p className="font-semibold text-academy-navy">Admin Verification &amp; Official Receipts</p>
+                    <p>
+                      Every payment is reviewed inside the dedicated Featherstrike Admin Portal. Once approved, you receive an instant welcome notification and printable receipt.
+                    </p>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-        </section>
+            </Tilt3D>
+          </section>
+        </Reveal3D>
 
-        <section id="offers" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
-          <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)] mb-6">
-            Offers
-          </h2>
-          <div className="grid gap-5 md:grid-cols-2">
-            <div className="rounded-2xl border border-academy-navy/10 bg-white p-6 shadow-sm space-y-2">
-              <h3 className="font-display text-2xl font-bold uppercase text-academy-navy">
-                Weekend special
-              </h3>
-              <p className="font-display text-5xl font-extrabold italic text-academy-blue leading-none">
-                15% off
-              </p>
-              <p className="text-sm text-academy-muted">
-                Saturday and Sunday, on court bookings and single personal training sessions.
-              </p>
+        <Reveal3D>
+          <section id="offers" className="mx-auto max-w-6xl px-4 py-14 sm:py-16">
+            <h2 className="font-display text-4xl sm:text-5xl font-extrabold uppercase text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)] mb-6">
+              Offers
+            </h2>
+            <div className="grid gap-5 md:grid-cols-2">
+              <Tilt3D maxTilt={7} scale={1.02} className="rounded-2xl">
+                <div className="h-full rounded-2xl border border-white/15 bg-white/97 p-6 shadow-xl space-y-2">
+                  <h3 className="font-display text-2xl font-bold uppercase text-academy-navy">
+                    Weekend special
+                  </h3>
+                  <p className="font-display text-5xl font-extrabold italic text-academy-blue leading-none">
+                    15% off
+                  </p>
+                  <p className="text-sm text-academy-muted">
+                    Saturday and Sunday, on court bookings and single personal training sessions.
+                  </p>
+                </div>
+              </Tilt3D>
+              <Tilt3D maxTilt={7} scale={1.02} className="rounded-2xl">
+                <div className="h-full rounded-2xl border border-white/15 bg-white/97 p-6 shadow-xl space-y-2">
+                  <h3 className="font-display text-2xl font-bold uppercase text-academy-navy">
+                    Occasion offer
+                  </h3>
+                  <p className="font-display text-5xl font-extrabold italic text-academy-blue leading-none">
+                    Flat 29% off
+                  </p>
+                  <p className="text-sm text-academy-muted">{occasionList}</p>
+                </div>
+              </Tilt3D>
             </div>
-            <div className="rounded-2xl border border-academy-navy/10 bg-white p-6 shadow-sm space-y-2">
-              <h3 className="font-display text-2xl font-bold uppercase text-academy-navy">
-                Occasion offer
-              </h3>
-              <p className="font-display text-5xl font-extrabold italic text-academy-blue leading-none">
-                Flat 29% off
-              </p>
-              <p className="text-sm text-academy-muted">{occasionList}</p>
-            </div>
-          </div>
-          <p className="mt-3 text-xs text-sky-200/85">
-            Offers apply to the actual slot price and are not combined.
-          </p>
-        </section>
+            <p className="mt-3 text-xs text-sky-200/85">
+              Offers apply to the actual slot price and are not combined.
+            </p>
+          </section>
+        </Reveal3D>
 
-        <ReviewsSection profile={profile} />
+        <Reveal3D>
+          <ReviewsSection profile={profile} />
+        </Reveal3D>
 
-        <TermsSection />
+        <Reveal3D>
+          <TermsSection />
+        </Reveal3D>
       </main>
 
-      <footer className="no-print border-t border-white/15 bg-[#040b24]/80 backdrop-blur-md">
+      <footer className="no-print border-t border-white/15 bg-[#040b24]/92">
         <div className="mx-auto max-w-6xl px-4 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-sky-200/90">
           <p className="font-semibold text-white">
             {ACADEMY_CONFIG.name} · {ACADEMY_CONFIG.address}
