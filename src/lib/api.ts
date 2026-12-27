@@ -2,6 +2,7 @@ import {
   AdminAuthStatus,
   AdminMemberSummary,
   AdminSessionProfile,
+  AdminSlotDetail,
   BookingRecord,
   EmailDispatchResult,
   PendingJob,
@@ -194,6 +195,29 @@ export const api = {
 
   async getAdminBookings(useAdminToken = false): Promise<{ bookings: BookingRecord[] }> {
     return apiRequest('/api/admin/bookings', {}, useAdminToken);
+  },
+
+  async getAdminSlots(date: string): Promise<{ slots: AdminSlotDetail[] }> {
+    return apiRequest(`/api/admin/slots?date=${encodeURIComponent(date)}`, {}, true);
+  },
+
+  async bulkDecideBookings(payload: {
+    ids: string[];
+    decision: 'approve' | 'reject';
+    note?: string;
+  }): Promise<{ updatedCount: number; bookings: BookingRecord[] }> {
+    return apiRequest(
+      '/api/admin/bookings/bulk-decision',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+  },
+
+  async deleteAdminReview(id: string): Promise<{ ok: boolean; id: string }> {
+    return apiRequest(`/api/admin/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
   },
 
   // --- Member & Booking endpoints ---

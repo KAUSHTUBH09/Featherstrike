@@ -19,6 +19,21 @@ export interface AdminMemberSummary {
   photoDataUrl: string;
   createdAt?: string;
   bookingCount: number;
+  approvedCount?: number;
+  pendingCount?: number;
+  totalSpent?: number;
+}
+
+export interface AdminSlotDetail {
+  slotKey: string;
+  date: string;
+  court: number;
+  hour: number;
+  status: 'pending' | 'approved';
+  bookingId: string;
+  userName: string;
+  memberId: string;
+  amount: number;
 }
 
 export interface AdminAuthStatus {

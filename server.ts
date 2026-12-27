@@ -816,20 +816,156 @@ async function startServer() {
         store.listAllUsers(),
         store.listAllBookings(),
       ]);
-      const countMap = new Map<string, number>();
-      bookings.forEach((b) => countMap.set(b.userId, (countMap.get(b.userId) || 0) + 1));
+      const statsMap = new Map<
+        string,
+        { bookingCount: number; approvedCount: number; pendingCount: number; totalSpent: number }
+      >();
+      bookings.forEach((b) => {
+        const cur = statsMap.get(b.userId) || {
+          bookingCount: 0,
+          approvedCount: 0,
+          pendingCount: 0,
+          totalSpent: 0,
+        };
+        cur.bookingCount += 1;
+        if (b.status === 'approved') {
+          cur.approvedCount += 1;
+          cur.totalSpent += b.amount;
+        } else if (b.status === 'pending') {
+          cur.pendingCount += 1;
+        }
+        statsMap.set(b.userId, cur);
+      });
 
-      const members = users.map((u) => ({
-        userId: u.userId,
-        name: u.name,
-        email: u.email,
-        phone: u.phone,
-        memberId: u.memberId,
-        photoDataUrl: u.photoDataUrl,
-        createdAt: u.createdAt,
-        bookingCount: countMap.get(u.userId) || 0,
-      }));
+      const members = users.map((u) => {
+        const st = statsMap.get(u.userId) || {
+          bookingCount: 0,
+          approvedCount: 0,
+          pendingCount: 0,
+          totalSpent: 0,
+        };
+        return {
+          userId: u.userId,
+          name: u.name,
+          email: u.email,
+          phone: u.phone,
+          memberId: u.memberId,
+          photoDataUrl: u.photoDataUrl,
+          createdAt: u.createdAt,
+          bookingCount: st.bookingCount,
+          approvedCount: st.approvedCount,
+          pendingCount: st.pendingCount,
+          totalSpent: st.totalSpent,
+        };
+      });
       res.json({ members });
+    })
+  );
+
+  app.get(
+    '/api/admin/slots',
+    asyncRoute(async (req, res) => {
+      const adminEmail = await getAuthenticatedAdminEmail(req);
+      if (!adminEmail) {
+        res.status(403).json({ error: 'Admin access required.' });
+        return;
+      }
+      const date = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        res.status(400).json({ error: 'Provide a valid date in YYYY-MM-DD format.' });
+        return;
+      }
+      const [slots, bookings] = await Promise.all([
+        store.listSlots(date),
+        store.listAllBookings(),
+      ]);
+      const bookingMap = new Map(bookings.map((b) => [b.id, b]));
+      const details = slots.map((s) => {
+        const b = bookingMap.get(s.bookingId);
+        return {
+          slotKey: s.slotKey,
+          date: s.date,
+          court: s.court,
+          hour: s.hour,
+          status: s.status,
+          bookingId: s.bookingId,
+          userName: b?.userName || 'Member',
+          memberId: b?.memberId || '',
+          amount: b?.amount ?? 0,
+        };
+      });
+      res.json({ slots: details });
+    })
+  );
+
+  app.post(
+    '/api/admin/bookings/bulk-decision',
+    asyncRoute(async (req, res) => {
+      const adminEmail = await getAuthenticatedAdminEmail(req);
+      if (!adminEmail) {
+        res.status(403).json({ error: 'Admin access required.' });
+        return;
+      }
+      const body = req.body ?? {};
+      const decision =
+        body.decision === 'approve'
+          ? 'approve'
+          : body.decision === 'reject'
+          ? 'reject'
+          : null;
+      const rawIds: unknown[] = Array.isArray(body.ids) ? body.ids : [];
+      const ids = Array.from(
+        new Set(rawIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0))
+      ).slice(0, 50);
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
+
+      if (!decision || ids.length === 0) {
+        res.status(400).json({ error: 'Select at least one pending booking and a valid action.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const updatedList = [];
+      for (const id of ids) {
+        const existing = await store.findBookingById(id);
+        if (!existing || existing.status !== 'pending') continue;
+        const updated = await store.applyBookingDecision(id, {
+          status: decision === 'approve' ? 'approved' : 'rejected',
+          receiptNumber: decision === 'approve' ? generateReceiptNumber() : undefined,
+          adminNote:
+            decision === 'reject'
+              ? note || 'Payment could not be verified.'
+              : note || 'Congratulations! Welcome to Featherstrike Badminton Academy.',
+          approvedBy: adminEmail,
+          approvedAt: nowIso,
+          updatedAt: nowIso,
+        });
+        if (updated) updatedList.push(sanitizeBookingForUser(updated, false));
+      }
+
+      res.json({ updatedCount: updatedList.length, bookings: updatedList });
+    })
+  );
+
+  app.delete(
+    '/api/admin/reviews/:id',
+    asyncRoute(async (req, res) => {
+      const adminEmail = await getAuthenticatedAdminEmail(req);
+      if (!adminEmail) {
+        res.status(403).json({ error: 'Admin access required.' });
+        return;
+      }
+      const reviewId = req.params.id?.trim();
+      if (!reviewId) {
+        res.status(400).json({ error: 'Invalid review ID.' });
+        return;
+      }
+      const deleted = await store.deleteReview(reviewId);
+      if (!deleted) {
+        res.status(404).json({ error: 'Review not found.' });
+        return;
+      }
+      res.json({ ok: true, id: reviewId });
     })
   );
 

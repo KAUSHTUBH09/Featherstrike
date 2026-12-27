@@ -176,6 +176,7 @@ export interface AcademyStore {
   ): Promise<StoredBooking | null>;
   listReviews(): Promise<StoredReview[]>;
   createReview(review: StoredReview): Promise<void>;
+  deleteReview(reviewId: string): Promise<boolean>;
   listAllUsers(): Promise<StoredUser[]>;
   getAdminConfig(): Promise<StoredAdminConfig | null>;
   saveAdminConfig(config: StoredAdminConfig): Promise<void>;
@@ -504,6 +505,16 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
       if (error) throw new Error(error.message);
     },
 
+    async deleteReview(reviewId) {
+      const { data, error } = await client
+        .from('reviews')
+        .delete()
+        .eq('id', reviewId)
+        .select('id');
+      if (error) throw new Error(error.message);
+      return Array.isArray(data) && data.length > 0;
+    },
+
     async listAllUsers() {
       const { data, error } = await client
         .from('users')
@@ -771,6 +782,16 @@ function createLocalStore(baseDir: string): AcademyStore {
     async createReview(review) {
       state.reviews.unshift(review);
       saveDb();
+    },
+
+    async deleteReview(reviewId) {
+      const before = state.reviews.length;
+      state.reviews = state.reviews.filter((r) => r.id !== reviewId);
+      if (state.reviews.length !== before) {
+        saveDb();
+        return true;
+      }
+      return false;
     },
 
     async listAllUsers() {

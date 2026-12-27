@@ -3,8 +3,6 @@ import {
   ShieldCheck,
   Camera,
   CheckCircle2,
-  XCircle,
-  Clock,
   ArrowLeft,
   LogOut,
   Users,
@@ -14,18 +12,33 @@ import {
   Mail,
   Upload,
   ScanFace,
-  Phone,
-  IndianRupee,
+  LayoutDashboard,
+  CalendarDays,
+  CreditCard,
+  Star,
+  Menu,
+  X,
+  RefreshCw,
 } from 'lucide-react';
 import { api, ApiError, getAdminToken } from '../lib/api';
-import { ACADEMY_CONFIG, formatTimestamp } from '../lib/constants';
+import { ACADEMY_CONFIG } from '../lib/constants';
 import { analyzeFaceAgainstReference } from '../lib/faceScan';
 import {
   AdminAuthStatus,
   AdminMemberSummary,
   AdminSessionProfile,
   BookingRecord,
+  ReviewRecord,
 } from '../lib/types';
+import { ReceiptView } from './ReceiptView';
+import { AdminOverview } from './admin/AdminOverview';
+import { AdminBookingsTab } from './admin/AdminBookingsTab';
+import { AdminCourtGrid } from './admin/AdminCourtGrid';
+import { AdminMembersTab } from './admin/AdminMembersTab';
+import { AdminPaymentsTab } from './admin/AdminPaymentsTab';
+import { AdminReviewsTab } from './admin/AdminReviewsTab';
+
+type AdminTab = 'overview' | 'bookings' | 'schedule' | 'members' | 'payments' | 'reviews';
 
 interface AdminPortalProps {
   onExit: () => void;
@@ -55,12 +68,19 @@ export function AdminPortal({ onExit, onBookingChanged }: AdminPortalProps) {
   const [submitting, setSubmitting] = useState(false);
 
   // Dashboard state
-  const [tab, setTab] = useState<'bookings' | 'members'>('bookings');
-  const [filter, setFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [members, setMembers] = useState<AdminMemberSummary[]>([]);
+  const [reviews, setReviews] = useState<ReviewRecord[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [busyReviewId, setBusyReviewId] = useState<string | null>(null);
+  const [focusBookingId, setFocusBookingId] = useState<string | null>(null);
+  const [receiptBooking, setReceiptBooking] = useState<BookingRecord | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [dashError, setDashError] = useState('');
   const [dashMessage, setDashMessage] = useState('');
 
@@ -107,34 +127,33 @@ export function AdminPortal({ onExit, onBookingChanged }: AdminPortalProps) {
     };
   }, []);
 
+  const loadPortalData = async (showSpinner = false) => {
+    if (showSpinner) setRefreshing(true);
+    try {
+      const [bRes, mRes, rRes] = await Promise.all([
+        api.getAdminBookings(true),
+        api.getAdminMembers(),
+        api.getReviews(),
+      ]);
+      setBookings(bRes.bookings);
+      setMembers(mRes.members);
+      setReviews(rRes.reviews);
+      setDashError('');
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Failed to load portal data.');
+    } finally {
+      if (showSpinner) setRefreshing(false);
+    }
+  };
+
   useEffect(() => {
     if (!admin) return;
-    let active = true;
-
-    const loadData = async () => {
-      try {
-        const [bRes, mRes] = await Promise.all([
-          api.getAdminBookings(true),
-          api.getAdminMembers(),
-        ]);
-        if (!active) return;
-        setBookings(bRes.bookings);
-        setMembers(mRes.members);
-        setDashError('');
-      } catch (err) {
-        if (active) {
-          setDashError(err instanceof Error ? err.message : 'Failed to load portal data.');
-        }
-      }
-    };
-
-    loadData();
-    const timer = window.setInterval(loadData, 4000);
+    loadPortalData(false);
+    const timer = window.setInterval(() => loadPortalData(false), 6000);
     return () => {
-      active = false;
       window.clearInterval(timer);
     };
-  }, [admin]);
+  }, [admin, refreshTick]);
 
   const startCamera = async () => {
     setAuthError('');
@@ -280,11 +299,51 @@ export function AdminPortal({ onExit, onBookingChanged }: AdminPortalProps) {
           ? `Approved ${booking.userName}'s booking! A "Congratulations! Welcome to Featherstrike Academy!" pop-up notification has been triggered on their account.`
           : `Rejected ${booking.userName}'s request and released any held court slots.`
       );
+      setRefreshTick((t) => t + 1);
       onBookingChanged?.();
     } catch (err) {
       setDashError(err instanceof Error ? err.message : 'Could not update booking.');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleBulkDecision = async (
+    ids: string[],
+    decision: 'approve' | 'reject',
+    note?: string
+  ) => {
+    setDashError('');
+    setDashMessage('');
+    setBulkBusy(true);
+    try {
+      const res = await api.bulkDecideBookings({ ids, decision, note });
+      setDashMessage(
+        decision === 'approve'
+          ? `Approved ${res.updatedCount} booking${res.updatedCount === 1 ? '' : 's'}! Welcome notifications have been triggered.`
+          : `Rejected ${res.updatedCount} booking${res.updatedCount === 1 ? '' : 's'} and released held slots.`
+      );
+      setRefreshTick((t) => t + 1);
+      onBookingChanged?.();
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Could not complete bulk action.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleDeleteReview = async (reviewId: string) => {
+    setDashError('');
+    setDashMessage('');
+    setBusyReviewId(reviewId);
+    try {
+      await api.deleteAdminReview(reviewId);
+      setReviews((prev) => prev.filter((r) => r.id !== reviewId));
+      setDashMessage('Review removed from the public website.');
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Could not delete review.');
+    } finally {
+      setBusyReviewId(null);
     }
   };
 
@@ -296,6 +355,9 @@ export function AdminPortal({ onExit, onBookingChanged }: AdminPortalProps) {
     setMatchPct(null);
     setBookings([]);
     setMembers([]);
+    setReviews([]);
+    setReceiptBooking(null);
+    setFocusBookingId(null);
   };
 
   if (loading) {
@@ -550,330 +612,285 @@ export function AdminPortal({ onExit, onBookingChanged }: AdminPortalProps) {
     );
   }
 
-  // --- Authenticated Full Admin Portal Dashboard ---
+  // --- Authenticated Enterprise Admin Console ---
   const pendingCount = bookings.filter((b) => b.status === 'pending').length;
-  const approvedCount = bookings.filter((b) => b.status === 'approved').length;
-  const rejectedCount = bookings.filter((b) => b.status === 'rejected').length;
-  const approvedRevenue = bookings
-    .filter((b) => b.status === 'approved')
-    .reduce((sum, b) => sum + b.amount, 0);
 
-  const visibleBookings =
-    filter === 'all' ? bookings : bookings.filter((b) => b.status === filter);
+  const navItems: Array<{
+    id: AdminTab;
+    label: string;
+    icon: typeof LayoutDashboard;
+    count?: number;
+  }> = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'bookings', label: 'Bookings & Approvals', icon: Receipt, count: pendingCount },
+    { id: 'schedule', label: 'Court Schedule', icon: CalendarDays },
+    { id: 'members', label: 'Members', icon: Users, count: members.length },
+    { id: 'payments', label: 'Payments & Receipts', icon: CreditCard },
+    { id: 'reviews', label: 'Reviews', icon: Star, count: reviews.length },
+  ];
+
+  const activeNav = navItems.find((n) => n.id === tab) || navItems[0];
+
+  const selectTab = (next: AdminTab) => {
+    setTab(next);
+    setMobileNavOpen(false);
+    if (next !== 'bookings') setFocusBookingId(null);
+  };
+
+  const renderSidebarContent = () => (
+    <div className="flex h-full flex-col bg-[#041b33] text-white">
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-5 py-4">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ShieldCheck className="h-6 w-6 text-academy-lime shrink-0" />
+          <div className="min-w-0">
+            <p className="font-display text-2xl font-extrabold italic uppercase leading-none text-academy-lime truncate">
+              Featherstrike
+            </p>
+            <p className="text-[11px] text-sky-200/80 mt-0.5 truncate">Admin Console</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(false)}
+          aria-label="Close sidebar"
+          className="lg:hidden rounded-lg p-1 text-sky-200 hover:bg-white/10 cursor-pointer"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => selectTab(item.id)}
+              className={`w-full flex items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition cursor-pointer ${
+                active
+                  ? 'bg-white/12 text-academy-lime font-semibold'
+                  : 'text-sky-100/85 hover:bg-white/8 hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {typeof item.count === 'number' && (
+                <span
+                  className={`font-mono text-[11px] tabular-nums ${
+                    item.id === 'bookings' && item.count > 0
+                      ? 'font-bold text-amber-300'
+                      : 'text-sky-200/70'
+                  }`}
+                >
+                  {item.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="border-t border-white/10 p-4 space-y-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src={ACADEMY_CONFIG.assets.adminPhoto}
+            alt="Academy Admin"
+            className="h-9 w-9 rounded-lg object-cover border border-academy-lime/50 shrink-0"
+          />
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-white truncate">Academy Admin</p>
+            <p className="text-[11px] text-sky-200/75 truncate">{admin.email}</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onExit}
+            className="rounded-lg border border-white/15 bg-white/8 px-2.5 py-2 text-xs font-semibold text-white hover:bg-white/15 cursor-pointer whitespace-nowrap"
+          >
+            Website
+          </button>
+          <button
+            type="button"
+            onClick={handleAdminLogout}
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-red-400/35 bg-red-500/15 px-2.5 py-2 text-xs font-semibold text-red-100 hover:bg-red-500/25 cursor-pointer whitespace-nowrap"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Log Out
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-[#eef6fc] flex flex-col">
-      <header className="sticky top-0 z-30 bg-academy-navy text-white border-b border-white/10">
-        <div className="mx-auto max-w-6xl px-4 py-3.5 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#f4f7fb] flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-slate-200">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Sidebar Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div className="w-64 max-w-[82vw] h-full shadow-2xl">{renderSidebarContent()}</div>
+          <button
+            type="button"
+            aria-label="Close navigation backdrop"
+            onClick={() => setMobileNavOpen(false)}
+            className="flex-1 bg-slate-950/60"
+          />
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 py-3.5">
           <div className="flex items-center gap-3 min-w-0">
-            <img
-              src={ACADEMY_CONFIG.assets.adminPhoto}
-              alt="Admin"
-              className="h-10 w-10 rounded-xl object-cover border-2 border-academy-lime shrink-0"
-            />
-            <div className="min-w-0">
-              <p className="font-display text-2xl font-extrabold italic uppercase text-academy-lime leading-none">
-                Admin Portal
-              </p>
-              <p className="text-xs text-sky-200 truncate">{admin.email}</p>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open menu"
+              className="lg:hidden rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="hidden sm:inline text-slate-500 whitespace-nowrap">Admin Portal</span>
+              <span className="hidden sm:inline text-slate-300">/</span>
+              <h1 className="font-bold text-slate-900 truncate">{activeNav.label}</h1>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => loadPortalData(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+            <button
+              type="button"
               onClick={onExit}
-              className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer whitespace-nowrap"
+              className="rounded-lg bg-academy-navy px-3 py-1.5 text-xs font-semibold text-academy-lime hover:bg-[#0a3b6c] cursor-pointer whitespace-nowrap"
             >
               View Website
             </button>
-            <button
-              type="button"
-              onClick={handleAdminLogout}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-red-500/20 border border-red-400/40 px-3 py-1.5 text-xs font-semibold text-red-100 hover:bg-red-500/30 cursor-pointer whitespace-nowrap"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Log Out
-            </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className="mx-auto w-full max-w-6xl px-4 py-8 space-y-6 flex-1">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">Pending</p>
-            <p className="font-display text-4xl font-extrabold text-amber-700 tabular-nums mt-1">{pendingCount}</p>
-          </div>
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Approved</p>
-            <p className="font-display text-4xl font-extrabold text-emerald-700 tabular-nums mt-1">{approvedCount}</p>
-          </div>
-          <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-red-800">Rejected</p>
-            <p className="font-display text-4xl font-extrabold text-red-700 tabular-nums mt-1">{rejectedCount}</p>
-          </div>
-          <div className="rounded-2xl border border-sky-200 bg-white p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-academy-muted">Members</p>
-            <p className="font-display text-4xl font-extrabold text-academy-navy tabular-nums mt-1">{members.length}</p>
-          </div>
-          <div className="rounded-2xl border border-academy-navy/15 bg-academy-navy text-white p-4 col-span-2 sm:col-span-1">
-            <p className="text-xs font-semibold uppercase tracking-wide text-sky-200 flex items-center gap-1">
-              <IndianRupee className="h-3.5 w-3.5" />
-              Approved Revenue
-            </p>
-            <p className="font-display text-4xl font-extrabold text-academy-lime tabular-nums mt-1">
-              ₹{approvedRevenue}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200 pb-3">
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setTab('bookings')}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold cursor-pointer transition ${
-                tab === 'bookings'
-                  ? 'bg-academy-navy text-academy-lime'
-                  : 'bg-white text-academy-navy border border-sky-200 hover:bg-sky-50'
-              }`}
-            >
-              <Receipt className="h-4 w-4" />
-              Bookings &amp; Approvals ({bookings.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('members')}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold cursor-pointer transition ${
-                tab === 'members'
-                  ? 'bg-academy-navy text-academy-lime'
-                  : 'bg-white text-academy-navy border border-sky-200 hover:bg-sky-50'
-              }`}
-            >
-              <Users className="h-4 w-4" />
-              Registered Members ({members.length})
-            </button>
-          </div>
-
-          {tab === 'bookings' && (
-            <div className="flex flex-wrap gap-1.5">
-              {(['pending', 'approved', 'rejected', 'all'] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setFilter(f)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold capitalize cursor-pointer transition ${
-                    filter === f
-                      ? 'bg-academy-blue text-white'
-                      : 'bg-white text-academy-muted border border-sky-200 hover:text-academy-navy'
-                  }`}
-                >
-                  {f}
-                </button>
-              ))}
+        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
+          {dashMessage && (
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900">
+              <span className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600" />
+                <span>{dashMessage}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setDashMessage('')}
+                className="text-emerald-700 hover:text-emerald-900 cursor-pointer shrink-0"
+                aria-label="Dismiss message"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )}
-        </div>
 
-        {dashMessage && (
-          <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600" />
-            <span>{dashMessage}</span>
-          </div>
-        )}
-
-        {dashError && (
-          <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-600" />
-            <span>{dashError}</span>
-          </div>
-        )}
-
-        {tab === 'bookings' ? (
-          visibleBookings.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-sky-300 bg-white p-12 text-center text-sm text-academy-muted">
-              No {filter === 'all' ? '' : filter} bookings found.
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {visibleBookings.map((b) => (
-                <div
-                  key={b.id}
-                  className="rounded-2xl border border-sky-200 bg-white p-5 sm:p-6 shadow-sm space-y-4"
-                >
-                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                    <div className="flex items-start gap-4 min-w-0">
-                      {b.userPhotoDataUrl && (
-                        <img
-                          src={b.userPhotoDataUrl}
-                          alt={b.userName}
-                          className="h-20 w-20 shrink-0 rounded-xl object-cover border-2 border-academy-navy/15"
-                        />
-                      )}
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="font-display text-2xl sm:text-3xl font-extrabold uppercase text-academy-navy leading-none">
-                            {b.title}
-                          </h3>
-                          <span className="rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-bold uppercase text-academy-navy">
-                            {b.type}
-                          </span>
-                          {b.status === 'pending' && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-                              <Clock className="h-3 w-3" />
-                              Pending Approval
-                            </span>
-                          )}
-                          {b.status === 'approved' && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                              <CheckCircle2 className="h-3 w-3" />
-                              Approved · {b.receiptNumber}
-                            </span>
-                          )}
-                          {b.status === 'rejected' && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">
-                              <XCircle className="h-3 w-3" />
-                              Rejected
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="text-sm font-medium text-academy-navy">{b.summary}</p>
-
-                        <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2 text-xs text-academy-muted pt-1">
-                          <p>
-                            <strong className="text-academy-navy">Member:</strong> {b.userName}{' '}
-                            <span className="font-mono text-academy-blue">({b.memberId})</span>
-                          </p>
-                          <p>
-                            <strong className="text-academy-navy">Email:</strong> {b.userEmail}
-                          </p>
-                          <p>
-                            <strong className="text-academy-navy">Mobile:</strong> +91 {b.userPhone}
-                          </p>
-                          <p>
-                            <strong className="text-academy-navy">Payment:</strong>{' '}
-                            <span className="font-mono text-academy-navy font-semibold">
-                              {b.paymentMethod === 'UPI' ? `UPI · UTR ${b.utr}` : 'Cash on arrival'}
-                            </span>
-                          </p>
-                          {b.associationId && (
-                            <p>
-                              <strong className="text-academy-navy">Association ID:</strong>{' '}
-                              <span className="font-mono">{b.associationId}</span>
-                            </p>
-                          )}
-                          {b.level && (
-                            <p>
-                              <strong className="text-academy-navy">Level Played:</strong> {b.level}
-                            </p>
-                          )}
-                          <p>
-                            <strong className="text-academy-navy">Submitted:</strong>{' '}
-                            {formatTimestamp(b.createdAt)}
-                          </p>
-                          <p>
-                            <strong className="text-academy-navy">Booking Ref:</strong>{' '}
-                            <span className="font-mono">{b.id}</span>
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-left lg:text-right shrink-0">
-                      <p className="text-[11px] uppercase tracking-wide font-semibold text-academy-muted">
-                        Amount Paid
-                      </p>
-                      <p className="font-display text-4xl font-extrabold italic text-academy-blue tabular-nums leading-none">
-                        ₹{b.amount}
-                      </p>
-                      {b.discountPercent > 0 && (
-                        <p className="text-xs text-emerald-700 font-medium mt-1">
-                          {b.discountLabel} ({b.discountPercent}% off ₹{b.baseAmount})
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {b.status === 'pending' && (
-                    <div className="flex flex-col sm:flex-row gap-2.5 border-t border-sky-100 pt-4">
-                      <input
-                        type="text"
-                        placeholder="Optional welcome message (if approving) or rejection reason..."
-                        value={notes[b.id] || ''}
-                        onChange={(e) =>
-                          setNotes((prev) => ({ ...prev, [b.id]: e.target.value }))
-                        }
-                        className="flex-1 rounded-xl border border-sky-200 bg-white px-3.5 py-2.5 text-xs text-academy-navy outline-none focus:border-academy-blue"
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          disabled={busyId === b.id}
-                          onClick={() => handleDecision(b, 'reject')}
-                          className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                        >
-                          Reject
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyId === b.id}
-                          onClick={() => handleDecision(b, 'approve')}
-                          className="rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                        >
-                          {busyId === b.id ? 'Updating...' : 'Approve & Welcome Member'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {b.status !== 'pending' && b.adminNote && (
-                    <p className="text-xs text-academy-muted border-t border-sky-100 pt-3">
-                      <strong className="text-academy-navy">Admin note:</strong> {b.adminNote} ·{' '}
-                      {b.approvedBy} ({formatTimestamp(b.approvedAt)})
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          )
-        ) : members.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-sky-300 bg-white p-12 text-center text-sm text-academy-muted">
-            No registered members yet.
-          </div>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {members.map((m) => (
-              <div
-                key={m.userId}
-                className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm flex items-start gap-3.5"
+          {dashError && (
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+              <span className="flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-600" />
+                <span>{dashError}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setDashError('')}
+                className="text-red-700 hover:text-red-900 cursor-pointer shrink-0"
+                aria-label="Dismiss error"
               >
-                <img
-                  src={m.photoDataUrl}
-                  alt={m.name}
-                  className="h-16 w-16 shrink-0 rounded-xl object-cover border border-academy-navy/15"
-                />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="font-mono text-[11px] font-semibold text-academy-blue">{m.memberId}</p>
-                  <h3 className="font-display text-2xl font-bold uppercase text-academy-navy leading-none truncate">
-                    {m.name}
-                  </h3>
-                  <p className="text-xs text-academy-muted truncate">{m.email}</p>
-                  <p className="text-xs font-mono text-academy-navy flex items-center gap-1">
-                    <Phone className="h-3 w-3 text-academy-blue" />
-                    +91 {m.phone}
-                  </p>
-                  <p className="text-[11px] text-academy-muted pt-1">
-                    {m.bookingCount} booking{m.bookingCount === 1 ? '' : 's'} · Joined{' '}
-                    {formatTimestamp(m.createdAt)}
-                  </p>
-                </div>
-              </div>
-            ))}
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {tab === 'overview' && (
+            <AdminOverview
+              bookings={bookings}
+              members={members}
+              reviews={reviews}
+              busyId={busyId}
+              onQuickDecision={handleDecision}
+              onNavigate={(next) => selectTab(next)}
+            />
+          )}
+
+          {tab === 'bookings' && (
+            <AdminBookingsTab
+              bookings={bookings}
+              busyId={busyId}
+              bulkBusy={bulkBusy}
+              notes={notes}
+              focusBookingId={focusBookingId}
+              onClearFocus={() => setFocusBookingId(null)}
+              onNoteChange={(id, val) => setNotes((prev) => ({ ...prev, [id]: val }))}
+              onDecision={handleDecision}
+              onBulkDecision={handleBulkDecision}
+              onViewReceipt={setReceiptBooking}
+            />
+          )}
+
+          {tab === 'schedule' && (
+            <AdminCourtGrid
+              refreshKey={refreshTick}
+              onSelectBooking={(bookingId) => {
+                setFocusBookingId(bookingId);
+                setTab('bookings');
+              }}
+            />
+          )}
+
+          {tab === 'members' && (
+            <AdminMembersTab
+              members={members}
+              bookings={bookings}
+              onViewReceipt={setReceiptBooking}
+            />
+          )}
+
+          {tab === 'payments' && (
+            <AdminPaymentsTab
+              bookings={bookings}
+              onViewReceipt={setReceiptBooking}
+            />
+          )}
+
+          {tab === 'reviews' && (
+            <AdminReviewsTab
+              reviews={reviews}
+              busyReviewId={busyReviewId}
+              onDeleteReview={handleDeleteReview}
+            />
+          )}
+        </main>
+      </div>
+
+      {receiptBooking && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs overflow-y-auto">
+          <div className="my-auto w-full max-w-xl">
+            <ReceiptView
+              booking={receiptBooking}
+              onClose={() => setReceiptBooking(null)}
+            />
           </div>
-        )}
-      </main>
+        </div>
+      )}
     </div>
   );
 }
