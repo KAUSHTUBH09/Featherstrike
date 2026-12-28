@@ -452,9 +452,15 @@ async function startServer() {
     })
   );
 
-  // Render health check endpoint
+  // Render health check & instant keep-alive endpoints
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, storage: store.mode });
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.status(200).json({ ok: true, storage: store.mode, uptimeSec: Math.floor(process.uptime()) });
+  });
+
+  app.get('/api/ping', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.status(200).send('pong');
   });
 
   app.get('/api/config-status', (_req, res) => {
@@ -2398,8 +2404,77 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  // Global Express error handler prevents stray exceptions from tearing down sockets
+  app.use(
+    (
+      err: Error & { status?: number; statusCode?: number; type?: string },
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      if (res.headersSent) return;
+      if (err?.type === 'entity.too.large') {
+        res.status(413).json({ error: 'Uploaded data is too large. Please use a smaller file.' });
+        return;
+      }
+      const status =
+        typeof err?.status === 'number'
+          ? err.status
+          : typeof err?.statusCode === 'number'
+          ? err.statusCode
+          : 500;
+      if (status >= 500) {
+        console.error('Unhandled API Error:', err);
+      }
+      res.status(status).json({
+        error: status >= 500 ? 'Temporary server issue. Please try again.' : err.message || 'Invalid request.',
+      });
+    }
+  );
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Featherstrike server listening on port ${PORT}`);
+
+    // Prevent Render/reverse-proxy idle socket closes causing intermittent 502/503/505 errors
+    const externalUrl = (process.env.RENDER_EXTERNAL_URL || process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    if (process.env.NODE_ENV === 'production' && /^https?:\/\//i.test(externalUrl)) {
+      const keepAliveIntervalMs = 9 * 60 * 1000; // Every 9 min (< 15 min free-tier sleep window)
+      const pingSelf = () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        fetch(`${externalUrl}/api/health`, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'featherstrike-keepalive' },
+        })
+          .catch(() => {
+            // Silently ignore transient network blips during self-ping
+          })
+          .finally(() => clearTimeout(timer));
+      };
+      const interval = setInterval(pingSelf, keepAliveIntervalMs);
+      interval.unref();
+      console.log(`Keep-alive self-ping active every 9m for ${externalUrl}`);
+    }
+  });
+
+  // Match/exceed reverse-proxy idle keep-alive timeouts (Render/Cloudflare default ~60s)
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 120_000;
+
+  const gracefulShutdown = (signal: string) => {
+    console.log(`Received ${signal}, closing HTTP server gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled promise rejection (kept server alive):', reason);
   });
 }
 

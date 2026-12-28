@@ -1,9 +1,9 @@
-name: Keep Supabase Awake
+name: Keep Featherstrike Awake
 
 on:
   schedule:
-    # Runs every 3 days at 06:00 UTC to keep the Supabase free-tier database active
-    - cron: '0 6 */3 * *'
+    # Runs every 10 minutes to keep the Render free-tier web service awake 24/7
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Ping live /api/reviews endpoint
+      - name: Ping live /api/health endpoint
         env:
           APP_URL: ${{ vars.APP_URL || secrets.APP_URL }}
         run: |
@@ -32,7 +32,8 @@ jobs:
               ;;
           esac
 
-          echo "Pinging ${BASE_URL}/api/reviews to keep Supabase active..."
-          # Retry gently to allow a sleeping Render free-tier instance to wake up
-          curl -fsS --retry 4 --retry-delay 20 --retry-all-errors --max-time 60 "${BASE_URL}/api/reviews" > /dev/null
+          echo "Pinging ${BASE_URL}/api/health to keep server awake..."
+          curl -fsS --retry 4 --retry-delay 15 --retry-all-errors --max-time 60 "${BASE_URL}/api/health" > /dev/null
+          # Keep Supabase free-tier active as well with a lightweight read
+          curl -fsS --max-time 25 "${BASE_URL}/api/reviews" > /dev/null || true
           echo "Keep-alive ping succeeded."

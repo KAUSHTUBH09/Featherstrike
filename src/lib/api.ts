@@ -74,16 +74,42 @@ async function apiRequest<T>(
     }
   }
 
-  const response = await fetch(path, {
-    ...options,
-    headers,
-  });
+  const method = (options.method || 'GET').toUpperCase();
+  const isSafeRetry = method === 'GET' || method === 'HEAD';
+  const maxAttempts = isSafeRetry ? 3 : 1;
+  const retryStatuses = new Set([502, 503, 504, 505]);
 
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) {
-    throw new ApiError(data.error || `Request failed (${response.status})`, response.status);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const response = await fetch(path, {
+        ...options,
+        headers,
+      });
+
+      if (!response.ok && isSafeRetry && retryStatuses.has(response.status) && attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 900 * attempt));
+        continue;
+      }
+
+      const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+      if (!response.ok) {
+        throw new ApiError(data.error || `Request failed (${response.status})`, response.status);
+      }
+      return data;
+    } catch (err) {
+      lastError = err;
+      if (err instanceof ApiError) throw err;
+      if (!isSafeRetry || attempt >= maxAttempts) {
+        throw new ApiError('Connection temporarily unavailable. Please try again in a moment.', 503);
+      }
+      await new Promise((r) => setTimeout(r, 900 * attempt));
+    }
   }
-  return data;
+
+  throw lastError instanceof Error
+    ? lastError
+    : new ApiError('Connection temporarily unavailable. Please try again.', 503);
 }
 
 export const api = {
