@@ -17,8 +17,10 @@ import {
 import {
   AssistantError,
   AssistantMessage,
+  AssistantVoiceId,
   isGeminiConfigured,
   runAssistantChat,
+  synthesizeAssistantSpeech,
 } from './server/assistant';
 import { runAcademyLookup } from './server/lookup';
 import {
@@ -2203,8 +2205,55 @@ async function startServer() {
 
   // --- AI Assistant & Live Academy Lookup ---
   app.get('/api/assistant/status', (_req, res) => {
-    res.json({ mode: isGeminiConfigured() ? 'ai' : 'lookup' });
+    const aiReady = isGeminiConfigured();
+    res.json({ mode: aiReady ? 'ai' : 'lookup', ttsEnabled: aiReady });
   });
+
+  app.post(
+    '/api/assistant/speak',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in to use voice responses.' });
+        return;
+      }
+
+      if (!isGeminiConfigured()) {
+        res.status(503).json({
+          error: 'Deep AI voice needs GEMINI_API_KEY configured on the server.',
+          fallback: true,
+        });
+        return;
+      }
+
+      const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (!rawText) {
+        res.status(400).json({ error: 'Provide text to synthesize.' });
+        return;
+      }
+      if (rawText.length > 1400) {
+        res.status(400).json({ error: 'Voice text is too long.' });
+        return;
+      }
+
+      const requestedVoice: AssistantVoiceId =
+        req.body?.voice === 'Fenrir' ? 'Fenrir' : 'Charon';
+
+      try {
+        const audio = await synthesizeAssistantSpeech({
+          text: rawText,
+          voice: requestedVoice,
+        });
+        res.json(audio);
+      } catch (err) {
+        if (err instanceof AssistantError) {
+          res.status(err.status).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
+    })
+  );
 
   app.post(
     '/api/assistant/chat',

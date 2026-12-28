@@ -24,7 +24,10 @@ export class AssistantError extends Error {
 }
 
 let cachedClient: GoogleGenAI | null = null;
+let cachedAudioClient: GoogleGenAI | null = null;
 let cachedApiKey = '';
+
+export type AssistantVoiceId = 'Charon' | 'Fenrir';
 
 export function isGeminiConfigured(): boolean {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -44,9 +47,22 @@ function getGeminiClient(): GoogleGenAI {
       apiKey,
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
+    cachedAudioClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
     cachedApiKey = apiKey;
   }
   return cachedClient;
+}
+
+function getAudioGeminiClient(): GoogleGenAI {
+  getGeminiClient();
+  if (!cachedAudioClient) {
+    throw new AssistantError('Voice engine is not initialized.', 503);
+  }
+  return cachedAudioClient;
 }
 
 function getIndiaTodayDate(): Date {
@@ -304,4 +320,93 @@ export async function runAssistantChat(params: {
 
   console.error('Gemini assistant error:', lastError);
   throw new AssistantError('Could not reach the AI assistant right now. Please try again shortly.', 502);
+}
+
+function cleanTextForSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^[\s•*-]+\s*/gm, '')
+    .replace(/₹\s*/g, 'rupees ')
+    .replace(/\|/g, ', ')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 750);
+}
+
+export async function synthesizeAssistantSpeech(params: {
+  text: string;
+  voice?: AssistantVoiceId;
+}): Promise<{ audioBase64: string; mimeType: string; voice: AssistantVoiceId }> {
+  const voice: AssistantVoiceId = params.voice === 'Fenrir' ? 'Fenrir' : 'Charon';
+  const spokenText = cleanTextForSpeech(params.text || '');
+  if (!spokenText) {
+    throw new AssistantError('No readable text provided for voice synthesis.', 400);
+  }
+
+  const audioAi = getAudioGeminiClient();
+  const stylePrompt =
+    voice === 'Fenrir'
+      ? 'Very deep, dark, powerful, commanding male bass voice with cinematic gravitas. Slow, deliberate, authoritative pacing like an elite championship arena commander.'
+      : 'Deep, dark, calm, velvety male baritone voice with rich low-end resonance. Composed, authoritative, and crystal-clear like a flagship luxury AI concierge.';
+
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: 'gemini-3.8-flash-lite-tts',
+      input: [
+        {
+          type: 'text',
+          text: spokenText,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: stylePrompt,
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: 'en-US',
+            voice,
+          },
+        ],
+      },
+      store: false,
+    });
+
+    const audio = interaction.output_audio;
+    if (!audio?.data) {
+      throw new AssistantError('Voice synthesizer returned no audio.', 502);
+    }
+    return {
+      audioBase64: audio.data,
+      mimeType: audio.mime_type || 'audio/wav',
+      voice,
+    };
+  } catch (err) {
+    if (err instanceof AssistantError) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    const lower = msg.toLowerCase();
+    if (lower.includes('api_key_invalid') || lower.includes('permission_denied')) {
+      throw new AssistantError(
+        'Voice engine key is invalid or missing permission. Check Settings > Secrets.',
+        403
+      );
+    }
+    if (lower.includes('resource_exhausted') || lower.includes('429')) {
+      throw new AssistantError(
+        'Voice synthesis is briefly rate limited. Please retry in a moment.',
+        429
+      );
+    }
+    console.error('Gemini TTS error:', err);
+    throw new AssistantError('Could not generate voice audio right now.', 502);
+  }
 }

@@ -408,7 +408,7 @@ export const api = {
     });
   },
 
-  async getAssistantStatus(): Promise<{ mode: 'ai' | 'lookup' }> {
+  async getAssistantStatus(): Promise<{ mode: 'ai' | 'lookup'; ttsEnabled?: boolean }> {
     return apiRequest('/api/assistant/status');
   },
 
@@ -418,6 +418,16 @@ export const api = {
     return apiRequest('/api/assistant/chat', {
       method: 'POST',
       body: JSON.stringify({ messages }),
+    });
+  },
+
+  async speakAssistant(
+    text: string,
+    voice: 'Charon' | 'Fenrir' = 'Charon'
+  ): Promise<{ audioBase64: string; mimeType: string; voice: 'Charon' | 'Fenrir' }> {
+    return apiRequest('/api/assistant/speak', {
+      method: 'POST',
+      body: JSON.stringify({ text, voice }),
     });
   },
 };
