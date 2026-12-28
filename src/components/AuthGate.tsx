@@ -23,11 +23,12 @@ import { CameraCapture } from './CameraCapture';
 import { AcademyIdCard } from './AcademyIdCard';
 import { Tilt3D } from './Tilt3D';
 import { FootballGoalGame } from './FootballGoalGame';
+import { unlockWelcomeAudio } from '../lib/welcomeVoice';
 import coachingHero from '../assets/images/personal_coaching_hero_1798392768643.jpg';
 import arenaHero from '../assets/images/academy_elite_arena_1798392766848.jpg';
 
 interface AuthGateProps {
-  onAuthenticated: (profile: UserProfile) => void;
+  onAuthenticated: (profile: UserProfile, isSignup?: boolean) => void;
   onOpenAdminPortal?: () => void;
 }
 
@@ -199,10 +200,11 @@ export function AuthGate({ onAuthenticated, onOpenAdminPortal }: AuthGateProps) 
       return;
     }
 
+    unlockWelcomeAudio();
     setSubmitting(true);
     try {
       const res = await api.login({ email: cleanEmail, password });
-      onAuthenticated(res.profile);
+      onAuthenticated(res.profile, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not sign in. Please check your details.');
     } finally {
@@ -355,7 +357,10 @@ export function AuthGate({ onAuthenticated, onOpenAdminPortal }: AuthGateProps) 
 
           <button
             type="button"
-            onClick={() => onAuthenticated(createdPreview)}
+            onClick={() => {
+              unlockWelcomeAudio();
+              onAuthenticated(createdPreview, true);
+            }}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-academy-lime px-6 py-3.5 text-sm font-extrabold uppercase tracking-wide text-academy-navy shadow-[0_10px_28px_rgba(216,255,62,0.28)] transition hover:bg-lime-300 cursor-pointer"
           >
             Enter Featherstrike Academy

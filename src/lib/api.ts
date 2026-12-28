@@ -430,4 +430,13 @@ export const api = {
       body: JSON.stringify({ text, voice }),
     });
   },
+
+  async getWelcomeVoice(
+    isSignup: boolean
+  ): Promise<{ audioBase64: string; mimeType: string; text: string }> {
+    return apiRequest('/api/assistant/welcome-voice', {
+      method: 'POST',
+      body: JSON.stringify({ isSignup }),
+    });
+  },
 };

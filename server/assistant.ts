@@ -410,3 +410,62 @@ export async function synthesizeAssistantSpeech(params: {
     throw new AssistantError('Could not generate voice audio right now.', 502);
   }
 }
+
+export async function synthesizeWelcomeSpeech(params: {
+  name?: string;
+  isSignup?: boolean;
+}): Promise<{ audioBase64: string; mimeType: string; text: string }> {
+  const rawName = (params.name || '').trim().split(/\s+/)[0] || '';
+  const safeName = rawName.replace(/[^a-zA-Z'-]/g, '').slice(0, 24);
+  const greetingName = safeName ? `, ${safeName}` : '';
+
+  const text = params.isSignup
+    ? `Welcome to Featherstrike Badminton Academy${greetingName}. Your membership is now active. Please take a moment to explore our tournament courts, personal coaching programs, and exclusive member offers. We are delighted to have you with us.`
+    : `Welcome back to Featherstrike Badminton Academy${greetingName}. Please explore our live court schedules, personal coaching sessions, and latest member offers. Enjoy your time at the academy.`;
+
+  const audioAi = getAudioGeminiClient();
+
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: 'gemini-3.8-flash-lite-tts',
+      input: [
+        {
+          type: 'text',
+          text,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style:
+                'Warm, graceful, articulate, and fluent female voice with refined professional hospitality tone. Natural rhythmic phrasing, gentle welcoming smile in the voice, crystal-clear enunciation like a luxury flagship academy concierge.',
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: 'en-US',
+            voice: 'Kore',
+          },
+        ],
+      },
+      store: false,
+    });
+
+    const audio = interaction.output_audio;
+    if (!audio?.data) {
+      throw new AssistantError('Welcome voice synthesizer returned no audio.', 502);
+    }
+
+    return {
+      audioBase64: audio.data,
+      mimeType: audio.mime_type || 'audio/wav',
+      text,
+    };
+  } catch (err) {
+    if (err instanceof AssistantError) throw err;
+    console.error('Gemini welcome TTS error:', err);
+    throw new AssistantError('Could not generate welcome voice right now.', 502);
+  }
+}

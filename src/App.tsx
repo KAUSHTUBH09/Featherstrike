@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Receipt, IdCard, ShieldCheck, LogOut, Bell } from 'lucide-react';
+import { Receipt, IdCard, ShieldCheck, LogOut, Bell, Volume2, Square } from 'lucide-react';
 import { api, getSessionToken, setSessionToken } from './lib/api';
+import { playWelcomeVoice, stopWelcomeVoice } from './lib/welcomeVoice';
 import { ACADEMY_CONFIG } from './lib/constants';
 import { BookingRecord, PendingJob, UserProfile } from './lib/types';
 import { IntroAnimation } from './components/IntroAnimation';
@@ -96,6 +97,7 @@ export default function App() {
   const [activeNotif, setActiveNotif] = useState<BookingRecord | null>(null);
   const [receiptBooking, setReceiptBooking] = useState<BookingRecord | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [welcomeSpeaking, setWelcomeSpeaking] = useState(false);
 
   useEffect(() => {
     if (!getSessionToken()) {
@@ -174,6 +176,8 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    stopWelcomeVoice();
+    setWelcomeSpeaking(false);
     await api.logout();
     setProfile(null);
     setPaymentJob(null);
@@ -230,7 +234,10 @@ export default function App() {
       <div className="relative isolate min-h-screen">
         <Space3DScene />
         <AuthGate
-          onAuthenticated={(saved) => setProfile(saved)}
+          onAuthenticated={(saved, isSignup) => {
+            setProfile(saved);
+            void playWelcomeVoice(saved, Boolean(isSignup), setWelcomeSpeaking);
+          }}
           onOpenAdminPortal={() => setAdminPortalOpen(true)}
         />
       </div>
@@ -406,6 +413,29 @@ export default function App() {
               onClose={() => setReceiptBooking(null)}
             />
           </div>
+        </div>
+      )}
+
+      {welcomeSpeaking && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-40 flex items-center gap-3 rounded-full border border-academy-lime/45 bg-[#041428]/95 px-4 py-2 text-xs font-medium text-white shadow-2xl"
+        >
+          <Volume2 className="h-4 w-4 text-academy-lime shrink-0" />
+          <span className="whitespace-nowrap">Welcome to Featherstrike Academy</span>
+          <button
+            type="button"
+            onClick={() => {
+              stopWelcomeVoice();
+              setWelcomeSpeaking(false);
+            }}
+            aria-label="Stop welcome message"
+            className="inline-flex items-center gap-1 rounded-full border border-white/20 px-2 py-0.5 text-[11px] font-semibold text-sky-100 hover:border-academy-lime hover:text-academy-lime transition-colors cursor-pointer"
+          >
+            <Square className="h-2.5 w-2.5 fill-current" />
+            Stop
+          </button>
         </div>
       )}
 

@@ -21,6 +21,7 @@ import {
   isGeminiConfigured,
   runAssistantChat,
   synthesizeAssistantSpeech,
+  synthesizeWelcomeSpeech,
 } from './server/assistant';
 import { runAcademyLookup } from './server/lookup';
 import {
@@ -2243,6 +2244,40 @@ async function startServer() {
         const audio = await synthesizeAssistantSpeech({
           text: rawText,
           voice: requestedVoice,
+        });
+        res.json(audio);
+      } catch (err) {
+        if (err instanceof AssistantError) {
+          res.status(err.status).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
+    })
+  );
+
+  app.post(
+    '/api/assistant/welcome-voice',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in to play the welcome greeting.' });
+        return;
+      }
+
+      if (!isGeminiConfigured()) {
+        res.status(503).json({
+          error: 'Studio welcome voice needs GEMINI_API_KEY configured.',
+          fallback: true,
+        });
+        return;
+      }
+
+      const isSignup = Boolean(req.body?.isSignup);
+      try {
+        const audio = await synthesizeWelcomeSpeech({
+          name: user.name,
+          isSignup,
         });
         res.json(audio);
       } catch (err) {
