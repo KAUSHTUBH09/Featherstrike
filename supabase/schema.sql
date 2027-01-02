@@ -87,6 +87,16 @@ create table if not exists public.reviews (
 
 create index if not exists idx_reviews_created_at on public.reviews(created_at desc);
 
+create table if not exists public.review_votes (
+  review_id text not null references public.reviews(id) on delete cascade,
+  user_id text not null references public.users(user_id) on delete cascade,
+  vote text not null check (vote in ('like', 'dislike')),
+  updated_at timestamptz not null default now(),
+  primary key (review_id, user_id)
+);
+
+create index if not exists idx_review_votes_review_id on public.review_votes(review_id);
+
 create table if not exists public.admin_config (
   id text primary key,
   email text not null,
@@ -110,5 +120,6 @@ alter table public.sessions enable row level security;
 alter table public.bookings enable row level security;
 alter table public.taken_slots enable row level security;
 alter table public.reviews enable row level security;
+alter table public.review_votes enable row level security;
 alter table public.admin_config enable row level security;
 alter table public.admin_sessions enable row level security;

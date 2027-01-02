@@ -434,6 +434,21 @@ export const api = {
     });
   },
 
+  async voteReview(
+    reviewId: string,
+    vote: 'like' | 'dislike'
+  ): Promise<{
+    reviewId: string;
+    likesCount: number;
+    dislikesCount: number;
+    myVote: 'like' | 'dislike' | null;
+  }> {
+    return apiRequest(`/api/reviews/${encodeURIComponent(reviewId)}/vote`, {
+      method: 'POST',
+      body: JSON.stringify({ vote }),
+    });
+  },
+
   async getAssistantStatus(): Promise<{ mode: 'ai' | 'lookup'; ttsEnabled?: boolean }> {
     return apiRequest('/api/assistant/status');
   },

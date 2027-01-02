@@ -77,6 +77,22 @@ export interface StoredReview {
   createdAt: string;
 }
 
+export type ReviewVoteValue = 'like' | 'dislike';
+
+export interface StoredReviewVote {
+  reviewId: string;
+  userId: string;
+  vote: ReviewVoteValue;
+  updatedAt: string;
+}
+
+export interface ReviewVoteSummary {
+  reviewId: string;
+  likesCount: number;
+  dislikesCount: number;
+  myVote: ReviewVoteValue | null;
+}
+
 export interface StoredAdminConfig {
   id: string;
   email: string;
@@ -98,6 +114,7 @@ interface DatabaseShape {
   bookings: StoredBooking[];
   takenSlots: StoredSlot[];
   reviews: StoredReview[];
+  reviewVotes: StoredReviewVote[];
   adminConfig?: StoredAdminConfig | null;
   adminSessions: StoredAdminSession[];
 }
@@ -142,6 +159,26 @@ function makeAdminSchemaMissingError(tableName: string): AdminSchemaMissingError
   return err;
 }
 
+export interface ReviewVotesMigrationError extends Error {
+  code: 'REVIEW_VOTES_MIGRATION_REQUIRED';
+}
+
+export function isReviewVotesMigrationError(err: unknown): err is ReviewVotesMigrationError {
+  return (
+    err instanceof Error &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 'REVIEW_VOTES_MIGRATION_REQUIRED'
+  );
+}
+
+function makeReviewVotesMigrationError(): ReviewVotesMigrationError {
+  const err = new Error(
+    'Review voting needs a one-time database update. Please run the updated supabase/schema.sql in Supabase SQL Editor to create the review_votes table.'
+  ) as ReviewVotesMigrationError;
+  err.code = 'REVIEW_VOTES_MIGRATION_REQUIRED';
+  return err;
+}
+
 function makeSlotConflictError(): SlotConflictError {
   const err = new Error(
     'One of the selected court slots was just reserved by another player. Please pick another slot.'
@@ -182,8 +219,18 @@ export interface AcademyStore {
     }
   ): Promise<StoredBooking | null>;
   listReviews(): Promise<StoredReview[]>;
+  findReviewById(reviewId: string): Promise<StoredReview | null>;
   createReview(review: StoredReview): Promise<void>;
   deleteReview(reviewId: string): Promise<boolean>;
+  getReviewVoteSummaries(
+    reviewIds: string[],
+    viewerUserId?: string
+  ): Promise<Record<string, ReviewVoteSummary>>;
+  toggleReviewVote(
+    reviewId: string,
+    userId: string,
+    vote: ReviewVoteValue
+  ): Promise<ReviewVoteSummary>;
   listAllUsers(): Promise<StoredUser[]>;
   getAdminConfig(): Promise<StoredAdminConfig | null>;
   saveAdminConfig(config: StoredAdminConfig): Promise<void>;
@@ -517,6 +564,16 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
       return (data || []).map((r) => reviewFromRow(r as Record<string, unknown>));
     },
 
+    async findReviewById(reviewId) {
+      const { data, error } = await client
+        .from('reviews')
+        .select('*')
+        .eq('id', reviewId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return data ? reviewFromRow(data as Record<string, unknown>) : null;
+    },
+
     async createReview(review) {
       const { error } = await client.from('reviews').insert({
         id: review.id,
@@ -537,6 +594,86 @@ function createSupabaseStore(supabaseUrl: string, serviceRoleKey: string): Acade
         .select('id');
       if (error) throw new Error(error.message);
       return Array.isArray(data) && data.length > 0;
+    },
+
+    async getReviewVoteSummaries(reviewIds, viewerUserId) {
+      const summaries: Record<string, ReviewVoteSummary> = {};
+      for (const id of reviewIds) {
+        summaries[id] = { reviewId: id, likesCount: 0, dislikesCount: 0, myVote: null };
+      }
+      if (reviewIds.length === 0) return summaries;
+
+      const { data, error } = await client
+        .from('review_votes')
+        .select('review_id, user_id, vote')
+        .in('review_id', reviewIds);
+      if (error) {
+        if (isMissingTableError(error)) {
+          return summaries;
+        }
+        throw new Error(error.message);
+      }
+
+      for (const row of data || []) {
+        const rid = String((row as Record<string, unknown>).review_id);
+        const uid = String((row as Record<string, unknown>).user_id);
+        const v = String((row as Record<string, unknown>).vote);
+        const summary = summaries[rid];
+        if (!summary) continue;
+        if (v === 'like') summary.likesCount += 1;
+        else if (v === 'dislike') summary.dislikesCount += 1;
+        if (viewerUserId && uid === viewerUserId && (v === 'like' || v === 'dislike')) {
+          summary.myVote = v;
+        }
+      }
+      return summaries;
+    },
+
+    async toggleReviewVote(reviewId, userId, vote) {
+      const { data: existing, error: fetchErr } = await client
+        .from('review_votes')
+        .select('vote')
+        .eq('review_id', reviewId)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (fetchErr) {
+        if (isMissingTableError(fetchErr)) throw makeReviewVotesMigrationError();
+        throw new Error(fetchErr.message);
+      }
+
+      const currentVote = existing ? String((existing as Record<string, unknown>).vote) : null;
+      const nowIso = new Date().toISOString();
+
+      if (currentVote === vote) {
+        const { error: delErr } = await client
+          .from('review_votes')
+          .delete()
+          .eq('review_id', reviewId)
+          .eq('user_id', userId);
+        if (delErr) throw new Error(delErr.message);
+      } else if (currentVote) {
+        const { error: updErr } = await client
+          .from('review_votes')
+          .update({ vote, updated_at: nowIso })
+          .eq('review_id', reviewId)
+          .eq('user_id', userId);
+        if (updErr) throw new Error(updErr.message);
+      } else {
+        const { error: insErr } = await client.from('review_votes').insert({
+          review_id: reviewId,
+          user_id: userId,
+          vote,
+          updated_at: nowIso,
+        });
+        if (insErr) {
+          if (isMissingTableError(insErr)) throw makeReviewVotesMigrationError();
+          throw new Error(insErr.message);
+        }
+      }
+
+      const map = await this.getReviewVoteSummaries([reviewId], userId);
+      return map[reviewId] || { reviewId, likesCount: 0, dislikesCount: 0, myVote: null };
     },
 
     async listAllUsers() {
@@ -665,6 +802,7 @@ function createLocalStore(baseDir: string): AcademyStore {
     bookings: [],
     takenSlots: [],
     reviews: [],
+    reviewVotes: [],
     adminConfig: null,
     adminSessions: [],
   });
@@ -684,6 +822,7 @@ function createLocalStore(baseDir: string): AcademyStore {
         bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
         takenSlots: Array.isArray(parsed.takenSlots) ? parsed.takenSlots : [],
         reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
+        reviewVotes: Array.isArray(parsed.reviewVotes) ? parsed.reviewVotes : [],
         adminConfig: parsed.adminConfig || null,
         adminSessions: Array.isArray(parsed.adminSessions) ? parsed.adminSessions : [],
       };
@@ -817,6 +956,10 @@ function createLocalStore(baseDir: string): AcademyStore {
       return [...state.reviews].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     },
 
+    async findReviewById(reviewId) {
+      return state.reviews.find((r) => r.id === reviewId) || null;
+    },
+
     async createReview(review) {
       state.reviews.unshift(review);
       saveDb();
@@ -825,11 +968,53 @@ function createLocalStore(baseDir: string): AcademyStore {
     async deleteReview(reviewId) {
       const before = state.reviews.length;
       state.reviews = state.reviews.filter((r) => r.id !== reviewId);
+      state.reviewVotes = (state.reviewVotes || []).filter((v) => v.reviewId !== reviewId);
       if (state.reviews.length !== before) {
         saveDb();
         return true;
       }
       return false;
+    },
+
+    async getReviewVoteSummaries(reviewIds, viewerUserId) {
+      const idSet = new Set(reviewIds);
+      const summaries: Record<string, ReviewVoteSummary> = {};
+      for (const id of reviewIds) {
+        summaries[id] = { reviewId: id, likesCount: 0, dislikesCount: 0, myVote: null };
+      }
+      for (const v of state.reviewVotes || []) {
+        if (!idSet.has(v.reviewId)) continue;
+        const summary = summaries[v.reviewId];
+        if (!summary) continue;
+        if (v.vote === 'like') summary.likesCount += 1;
+        else if (v.vote === 'dislike') summary.dislikesCount += 1;
+        if (viewerUserId && v.userId === viewerUserId) {
+          summary.myVote = v.vote;
+        }
+      }
+      return summaries;
+    },
+
+    async toggleReviewVote(reviewId, userId, vote) {
+      if (!Array.isArray(state.reviewVotes)) state.reviewVotes = [];
+      const idx = state.reviewVotes.findIndex(
+        (v) => v.reviewId === reviewId && v.userId === userId
+      );
+      const nowIso = new Date().toISOString();
+
+      if (idx >= 0) {
+        if (state.reviewVotes[idx].vote === vote) {
+          state.reviewVotes.splice(idx, 1);
+        } else {
+          state.reviewVotes[idx] = { reviewId, userId, vote, updatedAt: nowIso };
+        }
+      } else {
+        state.reviewVotes.push({ reviewId, userId, vote, updatedAt: nowIso });
+      }
+
+      saveDb();
+      const map = await this.getReviewVoteSummaries([reviewId], userId);
+      return map[reviewId] || { reviewId, likesCount: 0, dislikesCount: 0, myVote: null };
     },
 
     async listAllUsers() {

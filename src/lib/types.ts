@@ -93,6 +93,8 @@ export interface TakenSlotRecord {
   status: 'pending' | 'approved';
 }
 
+export type ReviewVoteValue = 'like' | 'dislike';
+
 export interface ReviewRecord {
   id: string;
   userId: string;
@@ -100,6 +102,9 @@ export interface ReviewRecord {
   rating: number;
   text: string;
   createdAt?: string;
+  likesCount?: number;
+  dislikesCount?: number;
+  myVote?: ReviewVoteValue | null;
 }
 
 export interface PendingJob {

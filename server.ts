@@ -8,7 +8,9 @@ import { fileURLToPath } from 'url';
 import {
   createAcademyStore,
   isAdminSchemaMissingError,
+  isReviewVotesMigrationError,
   isSlotConflictError,
+  ReviewVoteValue,
   StoredBooking,
   StoredReview,
   StoredSlot,
@@ -2170,9 +2172,25 @@ async function startServer() {
   // --- Reviews ---
   app.get(
     '/api/reviews',
-    asyncRoute(async (_req, res) => {
-      const reviews = await store.listReviews();
-      res.json({ reviews });
+    asyncRoute(async (req, res) => {
+      const [reviews, viewer] = await Promise.all([
+        store.listReviews(),
+        getAuthenticatedUser(req).catch(() => null),
+      ]);
+      const voteMap = await store.getReviewVoteSummaries(
+        reviews.map((r) => r.id),
+        viewer?.userId
+      );
+      const enriched = reviews.map((r) => {
+        const summary = voteMap[r.id];
+        return {
+          ...r,
+          likesCount: summary?.likesCount ?? 0,
+          dislikesCount: summary?.dislikesCount ?? 0,
+          myVote: summary?.myVote ?? null,
+        };
+      });
+      res.json({ reviews: enriched });
     })
   );
 
@@ -2206,7 +2224,55 @@ async function startServer() {
         createdAt: new Date().toISOString(),
       };
       await store.createReview(review);
-      res.status(201).json({ review });
+      res.status(201).json({
+        review: {
+          ...review,
+          likesCount: 0,
+          dislikesCount: 0,
+          myVote: null,
+        },
+      });
+    })
+  );
+
+  app.post(
+    '/api/reviews/:id/vote',
+    asyncRoute(async (req, res) => {
+      const user = await getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: 'Please sign in to like or dislike reviews.' });
+        return;
+      }
+
+      const reviewId = String(req.params.id || '').trim();
+      if (!reviewId || reviewId.length > 80) {
+        res.status(400).json({ error: 'Invalid review ID.' });
+        return;
+      }
+
+      const rawVote = (req.body ?? {}).vote;
+      if (rawVote !== 'like' && rawVote !== 'dislike') {
+        res.status(400).json({ error: 'Vote must be either "like" or "dislike".' });
+        return;
+      }
+      const vote: ReviewVoteValue = rawVote;
+
+      const existing = await store.findReviewById(reviewId);
+      if (!existing) {
+        res.status(404).json({ error: 'This review could not be found.' });
+        return;
+      }
+
+      try {
+        const summary = await store.toggleReviewVote(reviewId, user.userId, vote);
+        res.json(summary);
+      } catch (err) {
+        if (isReviewVotesMigrationError(err)) {
+          res.status(503).json({ error: err.message });
+          return;
+        }
+        throw err;
+      }
     })
   );
 
